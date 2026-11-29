@@ -1,0 +1,706 @@
+// Ortak simülasyon: sunucu (Node) ve istemci (tarayıcı) aynı dosyayı kullanır. DOM / Three.js yok.
+/* =====================================================================
+   CONFIG — kaydırıcıyla ayarlanan değerler + sabit fizik değerleri
+   (SIM bölümü yalnızca bunları ve TRACK'i kullanır; ileride sunucuya taşınabilir)
+   ===================================================================== */
+const TUNABLES = {
+  maxSpeed:    { label: 'Azami hız',      min: 15,   max: 50, step: 1,    def: 28,   fmt: v => Math.round(v * 3.6) + ' km/sa' },
+  turnRate:    { label: 'Dönüş',          min: 1,    max: 4,  step: 0.1,  def: 2.2,  fmt: v => v.toFixed(1) },
+  driftSlip:   { label: 'Drift kayması',  min: 0,    max: 1,  step: 0.05, def: 0.55, fmt: v => Math.round(v * 100) + '%' },
+  boostPower:  { label: 'Turbo gücü',     min: 0.2,  max: 1,  step: 0.05, def: 0.45, fmt: v => '+' + Math.round(v * 100) + '% hız' },
+  barFillRate: { label: 'Bar dolma hızı', min: 0.05, max: 1,  step: 0.05, def: 0.3,  fmt: v => '%' + Math.round(v * 100) + ' / sn' },
+};
+
+const F = {
+  accel: 16, brake: 34, reverseMax: 9, reverseAccel: 12, coastDrag: 6,
+  gripNormal: 10,            // hareket yönünün burna yetişme hızı
+  gripDriftMin: 1.6,         // driftSlip = 1 iken drift tutuşu
+  driftMinSpeedFrac: 0.35,   // drift başlatmak için gereken hız (azami hızın oranı)
+  driftEndSpeedFrac: 0.25,   // bunun altına düşünce drift biter
+  barFillSpeedFrac: 0.55,    // bar dolması için gereken hız
+  slipThreshold: 0.1,        // "gerçekten kayıyor" sayılacak açı (radyan)
+  miniMinTime: 0.7, miniPower: 0.08, miniDuration: 0.45,
+  bigThreshold: 0.5, bigDrain: 0.3,
+  miniAccelMul: 1.8, bigAccelMul: 3.5,
+  boostFade: 0.3,            // turbo bitince ek hız oranı saniyede bu kadar azalır (yumuşak dönüş)
+  offroadSpeedFrac: 0.45, offroadDecel: 22, overspeedDecel: 8,
+  wallBounce: 0.3, kartRadius: 1.0,
+  bumpRadius: 1.35, bumpBounce: 0.5,   // araba-araba çarpışması
+};
+
+// Start geri sayımı. Pencereler saniye cinsinden, "3" görünmeye başladığı andan itibaren ölçülür.
+// Varsayılan: 0–1 sn "3", 1–2 sn "2", 2–3 sn "1", 3. saniyede GO.
+const START = {
+  readySec: 1.0,             // "HAZIR" yazısı; bu sırada gaz yok sayılır (ama "3"e kadar basılı kalırsa sayılır)
+  stepSec: 1.0,              // her rakamın süresi → GO = 3 × stepSec
+  blowupWindow: [0, 1.0],    // bu aralıkta gaza basılırsa motor patlar
+  boostWindow: [1.0, 2.0],   // gaza İLK kez bu aralıkta basılıp GO'ya kadar tutulursa boost'lu kalkış
+  stallSec: 1.5,             // motor patlarsa GO'dan sonra hareketsiz kalma süresi
+  boostPower: 0.3,           // kalkış boost'unun ek hız oranı
+  boostDuration: 1.0,
+  launchSpeedFrac: 0.3,      // boost'lu kalkışta ilk anda verilen hız (azami hızın oranı)
+};
+const goTime = () => 3 * START.stepSec;
+const inWindow = (t, w) => t >= w[0] && t < w[1];
+
+
+function defaultTuning() {
+  const o = {};
+  for (const [k, t] of Object.entries(TUNABLES)) o[k] = t.def;
+  return o;
+}
+
+/* ===================== küçük matematik yardımcıları ===================== */
+const TAU = Math.PI * 2;
+function clamp(v, a, b) { return v < a ? a : v > b ? b : v; }
+function lerp(a, b, t) { return a + (b - a) * t; }
+function angDiff(a, b) { // a - b, (-π, π] aralığında
+  let d = (a - b) % TAU;
+  if (d > Math.PI) d -= TAU; else if (d < -Math.PI) d += TAU;
+  return d;
+}
+
+/* =====================================================================
+   TRACK — saf veri + sorgu (Three.js'e bağlı değil)
+   ===================================================================== */
+// Pist: köşe noktaları [x, z, viraj yarıçapı]. Köşeler arası düz, köşeler verilen yarıçapta yay.
+// Yarıçap wallDist'ten büyük olmalı (iç duvar kendine girmesin).
+const TRACK_VERSION = 2;               // pist değişince artır → eski rekorlar karışmaz
+const TRACK_CORNERS = [
+  [-155, -110, 35],                    // 0: start düzlüğüne giriş
+  [ 120, -110, 20],                    // 1: uzun düzlük sonu — firkete (1. yarı)
+  [ 120,  -68, 20],                    // 2: firkete (2. yarı)
+  [  75,  -68, 22],                    // 3-6: S virajları
+  [  45,  -30, 22],
+  [  10,  -68, 22],
+  [ -25,  -30, 22],
+  [ -80,  -30, 42],                    // 7-8: uzun geniş drift dönüşü
+  [ -80,   60, 42],
+  [  90,   60, 30],                    // 9-10: ikinci düzlük sonu
+  [  90,  122, 30],
+  [-130,  122, 35],                    // 11-13: starta dönüş
+  [-130,   45, 30],
+  [-155,    5, 30],
+];
+const TRACK_START = [-85, -110];       // start/bitiş çizgisi (köşe 0 → 1 kenarı üzerinde)
+
+// Köşeli çokgeni yuvarlatılmış kapalı yola çevirir; ilk nokta start çizgisidir.
+function roundedPath(corners, start, spacing = 1) {
+  const m = corners.length;
+  const arcs = corners.map(([x, z, r], i) => {
+    const a = corners[(i - 1 + m) % m], b = corners[(i + 1) % m];
+    const lin = Math.hypot(x - a[0], z - a[1]), lout = Math.hypot(b[0] - x, b[1] - z);
+    const ux = (x - a[0]) / lin, uz = (z - a[1]) / lin;       // giriş yönü
+    const vx = (b[0] - x) / lout, vz = (b[1] - z) / lout;     // çıkış yönü
+    const cross = ux * vz - uz * vx;
+    const angle = Math.acos(clamp(ux * vx + uz * vz, -1, 1));
+    const t = r * Math.tan(angle / 2);                        // köşeden yay başlangıcına uzaklık
+    const side = Math.sign(cross);
+    const p0 = [x - ux * t, z - uz * t], p1 = [x + vx * t, z + vz * t];
+    const c = [p0[0] - uz * r * side, p0[1] + ux * r * side]; // yay merkezi
+    return { p0, p1, c, r, angle: angle * side, t, lout };
+  });
+  arcs.forEach((a, i) => {
+    if (a.t + arcs[(i + 1) % m].t > a.lout + 1e-6) console.warn('Pist: köşe ' + i + ' sonrası kenar virajlar için kısa');
+  });
+
+  const pts = [];
+  const line = (a, b) => {
+    const steps = Math.max(1, Math.round(Math.hypot(b[0] - a[0], b[1] - a[1]) / spacing));
+    for (let k = 0; k < steps; k++) pts.push([lerp(a[0], b[0], k / steps), lerp(a[1], b[1], k / steps)]);
+  };
+  const arc = a => {
+    const a0 = Math.atan2(a.p0[1] - a.c[1], a.p0[0] - a.c[0]);
+    const steps = Math.max(1, Math.round(Math.abs(a.angle) * a.r / spacing));
+    for (let k = 0; k < steps; k++) {
+      const th = a0 + a.angle * k / steps;
+      pts.push([a.c[0] + Math.cos(th) * a.r, a.c[1] + Math.sin(th) * a.r]);
+    }
+  };
+  line(start, arcs[1].p0);
+  for (let k = 1; k <= m; k++) {
+    const i = k % m;
+    arc(arcs[i]);
+    line(arcs[i].p1, i === 0 ? start : arcs[(i + 1) % m].p0);
+  }
+  return pts;
+}
+
+function createTrack(pts, { roadHalf, wallDist }) {
+  const n = pts.length;
+  const px = new Float32Array(n), pz = new Float32Array(n);
+  const tx = new Float32Array(n), tz = new Float32Array(n);
+  const nx = new Float32Array(n), nz = new Float32Array(n);
+  for (let i = 0; i < n; i++) { px[i] = pts[i][0]; pz[i] = pts[i][1]; }
+  for (let i = 0; i < n; i++) {
+    const a = (i - 1 + n) % n, b = (i + 1) % n;
+    let dx = px[b] - px[a], dz = pz[b] - pz[a];
+    const L = Math.hypot(dx, dz) || 1;
+    tx[i] = dx / L; tz[i] = dz / L;
+    nx[i] = -tz[i]; nz[i] = tx[i];
+  }
+
+  // En yakın merkez çizgisi noktası. hint verilirse yalnızca çevresine bakar.
+  function query(x, z, hint) {
+    let best = 0, bd = Infinity;
+    if (hint == null || hint < 0) {
+      for (let i = 0; i < n; i++) {
+        const d = (x - px[i]) ** 2 + (z - pz[i]) ** 2;
+        if (d < bd) { bd = d; best = i; }
+      }
+    } else {
+      for (let k = -40; k <= 40; k++) {
+        const i = (hint + k + n) % n;
+        const d = (x - px[i]) ** 2 + (z - pz[i]) ** 2;
+        if (d < bd) { bd = d; best = i; }
+      }
+    }
+    let res = null, rd = Infinity;
+    for (const i0 of [(best - 1 + n) % n, best]) {
+      const i1 = (i0 + 1) % n;
+      const ax = px[i0], az = pz[i0], ux = px[i1] - ax, uz = pz[i1] - az;
+      const L2 = ux * ux + uz * uz || 1;
+      const t = clamp(((x - ax) * ux + (z - az) * uz) / L2, 0, 1);
+      const cx = ax + ux * t, cz = az + uz * t;
+      const dd = (x - cx) ** 2 + (z - cz) ** 2;
+      if (dd < rd) {
+        rd = dd;
+        const L = Math.sqrt(L2);
+        const snx = -uz / L, snz = ux / L;
+        res = { idx: best, d: (x - cx) * snx + (z - cz) * snz, nx: snx, nz: snz, tx: ux / L, tz: uz / L };
+      }
+    }
+    return res;
+  }
+
+  return { n, px, pz, tx, tz, nx, nz, roadHalf, wallDist, query };
+}
+
+/* =====================================================================
+   SIM — kart durumu düz veri; stepKart(state, input, dt, track, cfg)
+   DOM / Three.js kullanmaz → ileride Node.js sunucusunda aynen çalışabilir.
+   input: { throttle: bool, brake: bool, steer: -1..1 (+ = sol), drift: bool, turbo: bool }
+   ===================================================================== */
+function createKartState(track, slot) {
+  const s = {};
+  resetKart(s, track, slot);
+  return s;
+}
+
+// slot (isteğe bağlı): { back: çizginin gerisinde kaç birim, lane: merkezden yana kayma }
+function resetKart(s, track, slot) {
+  const back = slot ? slot.back : 10, lane = slot ? slot.lane : 0;
+  const i = (track.n - back) % track.n; // başlangıç çizgisinin gerisi
+  Object.assign(s, {
+    x: track.px[i] + track.nx[i] * lane, z: track.pz[i] + track.nz[i] * lane,
+    heading: Math.atan2(track.tx[i], track.tz[i]),
+    moveDir: Math.atan2(track.tx[i], track.tz[i]),
+    speed: 0, slip: 0, trackIdx: i, offroad: false,
+    drifting: false, driftDir: 0, driftTime: 0, driftHitWall: false, driftLatch: false,
+    miniTimer: 0, bar: 0, bigActive: false, boostExtra: 0, filling: false,
+    prevTurbo: false,
+    // start: startResult = 'none' | 'armed' | 'cancelled' | 'normal' | 'blown'
+    startClock: -START.readySec, startResult: 'none', stallTimer: 0, startBoostTimer: 0,
+  });
+}
+
+function stepKart(s, inp, dt, track, cfg) {
+  const events = [];
+  const turboPressed = inp.turbo && !s.prevTurbo;
+  s.prevTurbo = inp.turbo;
+
+  // ---- start geri sayımı: GO'ya kadar araba kıpırdamaz ----
+  // startClock GO'dan sonra da saymaya devam eder (yarış süresi olarak kullanılabilir)
+  const beforeGo = s.startClock < goTime();
+  s.startClock += dt;
+  if (beforeGo) {
+    const t = s.startClock;
+    if (t >= 0) {
+      if (inp.throttle) {
+        if (inWindow(t, START.blowupWindow)) {
+          if (s.startResult !== 'blown') { s.startResult = 'blown'; events.push({ type: 'blowup' }); }
+        } else if (s.startResult === 'none') {
+          s.startResult = inWindow(t, START.boostWindow) ? 'armed' : 'normal';
+        }
+      } else if (s.startResult === 'armed') {
+        s.startResult = 'cancelled'; // "2"de basıp bıraktı → boost iptal
+      }
+    }
+    if (s.startClock < goTime()) { s.speed = 0; return events; }
+    events.push({ type: 'go' });
+    if (s.startResult === 'blown') s.stallTimer = START.stallSec;
+    else if (s.startResult === 'armed' && inp.throttle) {
+      s.startBoostTimer = START.boostDuration;
+      s.speed = cfg.maxSpeed * START.launchSpeedFrac;
+      events.push({ type: 'startBoost' });
+    }
+  }
+  if (s.stallTimer > 0) {
+    s.stallTimer = Math.max(0, s.stallTimer - dt);
+    s.speed = 0;
+    return events;
+  }
+
+  const here = track.query(s.x, s.z, s.trackIdx);
+  s.trackIdx = here.idx;
+  s.offroad = Math.abs(here.d) > track.roadHalf;
+
+  // ---- drift başlat / bitir ----
+  if (!inp.drift) s.driftLatch = false;
+  if (!s.drifting) {
+    if (inp.drift && !s.driftLatch && inp.steer !== 0 && s.speed > cfg.maxSpeed * F.driftMinSpeedFrac) {
+      s.drifting = true;
+      s.driftDir = Math.sign(inp.steer);   // yön burada kilitlenir
+      s.driftTime = 0;
+      s.driftHitWall = false;
+      events.push({ type: 'driftStart' });
+    }
+  } else {
+    const tooSlow = s.speed < cfg.maxSpeed * F.driftEndSpeedFrac;
+    if (!inp.drift || tooSlow) {
+      if (!inp.drift && s.driftTime >= F.miniMinTime && !s.driftHitWall) {
+        s.miniTimer = F.miniDuration;
+        events.push({ type: 'mini' });
+      }
+      if (inp.drift) s.driftLatch = true; // yavaşlayıp bittiyse yeniden basmak gerekir
+      s.drifting = false;
+    }
+  }
+
+  // ---- dönüş ----
+  const absSpeed = Math.abs(s.speed);
+  const speedFactor = clamp(absSpeed / 6, 0, 1) * (1 - 0.3 * clamp(absSpeed / cfg.maxSpeed, 0, 1));
+  let turn;
+  if (s.drifting) {
+    // k = +1 içe doğru, 0 nötr, -1 ters tuş. Çarpan her zaman pozitif → yön asla değişmez,
+    // ters tuş yalnızca dönüşü açar (yay genişler).
+    const k = inp.steer * s.driftDir;
+    const amount = 0.8 + 0.5 * k; // 1.3 / 0.8 / 0.3
+    turn = s.driftDir * amount * cfg.turnRate * Math.max(speedFactor, 0.6);
+    s.driftTime += dt;
+  } else {
+    turn = inp.steer * cfg.turnRate * speedFactor * (s.speed < 0 ? -1 : 1);
+  }
+  s.heading += turn * dt;
+
+  // ---- turbo ----
+  if (turboPressed && !s.bigActive && s.bar >= F.bigThreshold) {
+    s.bigActive = true;
+    events.push({ type: 'big' });
+  }
+  if (s.bigActive) {
+    if (!inp.turbo) s.bigActive = false;
+    else {
+      s.bar -= F.bigDrain * dt;
+      if (s.bar <= 0) { s.bar = 0; s.bigActive = false; }
+    }
+  }
+  if (s.miniTimer > 0) s.miniTimer = Math.max(0, s.miniTimer - dt);
+  if (s.startBoostTimer > 0) s.startBoostTimer = Math.max(0, s.startBoostTimer - dt);
+  const boostTarget = Math.max(s.bigActive ? cfg.boostPower : 0, s.miniTimer > 0 ? F.miniPower : 0,
+    s.startBoostTimer > 0 ? START.boostPower : 0);
+  if (boostTarget >= s.boostExtra) s.boostExtra = boostTarget;
+  else s.boostExtra = Math.max(boostTarget, s.boostExtra - F.boostFade * dt); // yumuşak düşüş
+  const boosting = boostTarget > 0;
+
+  // ---- hız ----
+  const maxNow = cfg.maxSpeed * (s.offroad ? F.offroadSpeedFrac : 1) * (1 + s.boostExtra);
+  if (s.speed > maxNow) {
+    s.speed = Math.max(maxNow, s.speed - (s.offroad ? F.offroadDecel : F.overspeedDecel) * dt);
+  }
+  const gas = inp.throttle || boosting;
+  if (inp.brake && !boosting) {
+    if (s.speed > 0.5) s.speed -= F.brake * dt;
+    else s.speed = Math.max(-F.reverseMax * (s.offroad ? 0.6 : 1), s.speed - F.reverseAccel * dt);
+  } else if (gas) {
+    if (s.speed < 0) s.speed = Math.min(0, s.speed + F.brake * dt);
+    else if (s.speed < maxNow) {
+      const mul = (s.bigActive || s.startBoostTimer > 0) ? F.bigAccelMul : boosting ? F.miniAccelMul : 1;
+      s.speed = Math.min(maxNow, s.speed + F.accel * mul * dt * (1 - 0.6 * s.speed / maxNow));
+    }
+  } else {
+    const drag = F.coastDrag * dt * (s.offroad ? 2 : 1);
+    s.speed = Math.abs(s.speed) <= drag ? 0 : s.speed - Math.sign(s.speed) * drag;
+  }
+
+  // ---- tutuş / kayma ----
+  const grip = s.drifting ? lerp(F.gripNormal * 0.6, F.gripDriftMin, cfg.driftSlip) : F.gripNormal;
+  if (Math.abs(s.speed) < 0.5) s.moveDir = s.heading;
+  else s.moveDir += angDiff(s.heading, s.moveDir) * Math.min(1, grip * dt);
+  s.slip = angDiff(s.heading, s.moveDir);
+
+  // ---- turbo barı: yalnızca hızlıyken gerçekten kayarken dolar ----
+  s.filling = s.drifting && !s.bigActive && s.speed > cfg.maxSpeed * F.barFillSpeedFrac && Math.abs(s.slip) > F.slipThreshold;
+  if (s.filling) s.bar = Math.min(1, s.bar + cfg.barFillRate * dt);
+
+  // ---- hareket ----
+  s.x += Math.sin(s.moveDir) * s.speed * dt;
+  s.z += Math.cos(s.moveDir) * s.speed * dt;
+
+  // ---- duvar ----
+  const c = track.query(s.x, s.z, s.trackIdx);
+  s.trackIdx = c.idx;
+  const limit = track.wallDist - F.kartRadius;
+  if (Math.abs(c.d) > limit) {
+    const sg = Math.sign(c.d), ox = c.nx * sg, oz = c.nz * sg;
+    const pen = Math.abs(c.d) - limit;
+    s.x -= ox * pen; s.z -= oz * pen;
+    let vx = Math.sin(s.moveDir) * s.speed, vz = Math.cos(s.moveDir) * s.speed;
+    const vn = vx * ox + vz * oz;
+    if (vn > 0) {
+      vx -= ox * vn * (1 + F.wallBounce);
+      vz -= oz * vn * (1 + F.wallBounce);
+      const loss = clamp(vn / (Math.abs(s.speed) + 1e-3), 0, 1); // 0 sıyırma, 1 dik çarpma
+      const mag = Math.hypot(vx, vz) * (1 - 0.35 * loss);
+      if (s.speed >= 0) { s.moveDir = Math.atan2(vx, vz); s.speed = mag; }
+      else { s.moveDir = Math.atan2(-vx, -vz); s.speed = -mag; }
+      s.heading += angDiff(s.moveDir, s.heading) * 0.5 * loss;
+      if (s.drifting && vn > 0.3) s.driftHitWall = true;
+      if (vn > 1.5) events.push({ type: 'wall', strength: vn });
+    }
+  }
+  return events;
+}
+
+/* =====================================================================
+   RACE — tur / kontrol noktası / süre. SIM gibi saf veri; DOM kullanmaz.
+   Her adımda stepKart'tan SONRA çağrılır (online'da sunucu her kart için çalıştırır).
+   ===================================================================== */
+const RACE = { laps: 3, checkpoints: 8 };
+
+function lineAlong(kart, track) { // start çizgisine göre ileri/geri uzaklık
+  return (kart.x - track.px[0]) * track.tx[0] + (kart.z - track.pz[0]) * track.tz[0];
+}
+
+function createRaceState(kart, track) {
+  const r = {};
+  resetRace(r, kart, track);
+  return r;
+}
+
+function resetRace(r, kart, track) {
+  Object.assign(r, {
+    phase: 'countdown',          // 'countdown' | 'racing' | 'finished'
+    time: 0, total: 0,
+    lap: 1, lapStart: 0, lapTimes: [], lapEligible: [],
+    nextCp: 0,                   // sıradaki kontrol noktası
+    lineSeen: false,             // başlangıçtaki ilk çizgi geçişi yapıldı mı
+    modified: false,             // bu turda ayarlar varsayılandan farklıydı (rekor sayılmaz)
+    prevIdx: kart.trackIdx, prevAlong: lineAlong(kart, track),
+  });
+}
+
+function stepRace(r, kart, track, dt, tuningModified) {
+  const events = [];
+  const n = track.n, idx = kart.trackIdx;
+  const along = lineAlong(kart, track);
+  const raceTime = kart.startClock - goTime();
+
+  if (r.phase === 'countdown' && raceTime >= 0) r.phase = 'racing';
+
+  if (r.phase === 'racing') {
+    r.time = raceTime;
+    if (tuningModified) r.modified = true;
+
+    // gizli kontrol noktaları: yalnızca ileri yönde ve sırayla
+    const delta = ((idx - r.prevIdx + n + (n >> 1)) % n) - (n >> 1);
+    if (delta > 0 && r.nextCp < RACE.checkpoints) {
+      const gate = Math.round(n * (r.nextCp + 1) / (RACE.checkpoints + 1));
+      const ahead = (gate - r.prevIdx + n) % n;
+      if (ahead > 0 && ahead <= delta) r.nextCp++;
+    }
+
+    // bitiş çizgisi: geriden ileriye geçiş
+    const nearLine = Math.min(idx, n - idx) < 15;
+    if (nearLine && r.prevAlong < 0 && along >= 0) {
+      if (r.nextCp >= RACE.checkpoints) {
+        const frac = along / (along - r.prevAlong);       // adım içinde tam geçiş anı
+        const crossTime = raceTime - dt * frac;
+        const time = crossTime - r.lapStart;
+        const eligible = !r.modified;
+        r.lapTimes.push(time); r.lapEligible.push(eligible);
+        events.push({ type: 'lap', number: r.lap, time, eligible });
+        r.lapStart = crossTime; r.nextCp = 0; r.modified = false;
+        if (r.lapTimes.length >= RACE.laps) {
+          r.phase = 'finished'; r.total = crossTime; r.time = crossTime;
+          events.push({ type: 'finish', total: crossTime });
+        } else r.lap++;
+      } else if (r.lineSeen) {
+        events.push({ type: 'lapRejected' });
+      }
+      r.lineSeen = true;
+    }
+  }
+  r.prevIdx = idx; r.prevAlong = along;
+  return events;
+}
+
+// yarış bitince oyuncu kontrolü kapanır
+const NEUTRAL_INPUT = Object.freeze({ throttle: false, brake: false, steer: 0, drift: false, turbo: false });
+
+/* =====================================================================
+   BOT — bilgisayar sürücüsü. Oyuncuyla aynı girdiyi üretir (stepKart değişmez). Saf veri.
+   ===================================================================== */
+const BOTS = {
+  count: 7,                  // rakip sayısı (toplam 8 araba)
+  skill: [0.88, 0.99],       // düz yolda azami hızın ne kadarını kullandıkları (en yavaş, en hızlı)
+  driftSkill: 0.90,          // bu becerinin üstündekiler drift yapar
+  boostStartChance: 0.5,     // süper kalkış denemesi olasılığı
+  blowupChance: 0.07,        // motor patlatma olasılığı
+};
+
+function seededRandom(seed) {
+  let s = (Math.abs(Math.floor(seed)) % 2147483646) + 1;
+  return () => (s = (s * 16807) % 2147483647) / 2147483647;
+}
+
+function createBot(index, seed, count = BOTS.count) {
+  const rnd = seededRandom(seed * 7919 + index * 104729 + 17);
+  rnd(); rnd(); rnd();
+  const step = count > 1 ? index / (count - 1) : 1;
+  const skill = lerp(BOTS.skill[0], BOTS.skill[1], clamp(step + (rnd() - 0.5) * 0.3, 0, 1));
+  const roll = rnd();
+  let startPress;
+  if (roll < BOTS.blowupChance) startPress = START.blowupWindow[1] - 0.25;
+  else if (roll < BOTS.blowupChance + BOTS.boostStartChance) startPress = lerp(START.boostWindow[0] + 0.15, START.boostWindow[1] - 0.15, rnd());
+  else startPress = START.boostWindow[1] + 0.2 + rnd() * 1.0;
+  return { skill, startPress, lane: (rnd() - 0.5) * 9, turbo: false, stuckTime: 0, reverseTime: 0, stuckCount: 0, calmTime: 0, resets: 0 };
+}
+
+const headingAt = (track, i) => { const k = ((i % track.n) + track.n) % track.n; return Math.atan2(track.tx[k], track.tz[k]); };
+// i+from ile i+to arasındaki toplam yön değişimi (işaretli)
+function bendAhead(track, i, from, to) {
+  let sum = 0;
+  for (let k = from; k < to; k += 5) sum += angDiff(headingAt(track, i + Math.min(k + 5, to)), headingAt(track, i + k));
+  return sum;
+}
+
+function botInput(bot, kart, track, cfg, dt, others) {
+  const inp = { throttle: false, brake: false, steer: 0, drift: false, turbo: false };
+  if (kart.startClock < goTime()) { inp.throttle = kart.startClock >= bot.startPress; return inp; }
+  if (kart.stallTimer > 0) return inp;
+
+  const n = track.n, i = kart.trackIdx, speed = kart.speed;
+
+  // sıkışma: önce geri çık, olmazsa pist ortasına al
+  if (bot.reverseTime > 0) {
+    bot.reverseTime -= dt;
+    const e = angDiff(headingAt(track, i + 8), kart.heading);
+    inp.brake = true; inp.steer = clamp(e * 2, -1, 1); // geri giderken direksiyon ters işler
+    return inp;
+  }
+  if (Math.abs(speed) < 3 && kart.startClock > goTime() + 2) bot.stuckTime += dt;
+  else { bot.stuckTime = 0; bot.calmTime += dt; if (bot.calmTime > 6) bot.stuckCount = 0; }
+  if (bot.stuckTime > 1.2) {
+    bot.stuckTime = 0; bot.calmTime = 0; bot.stuckCount++;
+    if (bot.stuckCount >= 3) {
+      kart.x = track.px[i]; kart.z = track.pz[i];
+      kart.heading = kart.moveDir = headingAt(track, i);
+      kart.speed = 0; kart.drifting = false;
+      bot.stuckCount = 0; bot.resets++;
+    } else bot.reverseTime = 0.9;
+  }
+
+  // hedef nokta: ileride, kendi şeridinde (keskin virajda ortaya yaklaşır)
+  const look = Math.round(7 + Math.abs(speed) * 0.32);
+  let lane = bot.lane * clamp(1 - Math.abs(bendAhead(track, i, 0, 30)) * 0.8, 0.2, 1);
+  // öndeki arabanın yanından geç
+  if (others) for (const o of others) {
+    if (o === kart) continue;
+    const dx = o.x - kart.x, dz = o.z - kart.z;
+    const ahead = dx * Math.sin(kart.heading) + dz * Math.cos(kart.heading);
+    const side = dx * Math.cos(kart.heading) - dz * Math.sin(kart.heading); // + = solda
+    if (ahead > 0 && ahead < 10 && Math.abs(side) < 3) {
+      // pist normali (nx,nz) sürüş yönünün sağına bakar
+      lane = clamp(lane + (side >= 0 ? 4 : -4), -6, 6);
+      break;
+    }
+  }
+  const t = (i + look) % n;
+  const want = Math.atan2(track.px[t] + track.nx[t] * lane - kart.x, track.pz[t] + track.nz[t] * lane - kart.z);
+
+  // viraj hızı: ilerideki en sıkı yeri bul, oraya yetişecek kadar frenle
+  let allowed = Infinity;
+  for (let k = 0; k <= 45; k += 5) {
+    const bend = Math.abs(angDiff(headingAt(track, i + k + 10), headingAt(track, i + k)));
+    if (bend < 0.05) continue;
+    const radius = 10 / bend;
+    const vc = cfg.turnRate * 0.6 * radius * bot.skill;
+    allowed = Math.min(allowed, Math.sqrt(vc * vc + F.brake * k));
+  }
+
+  // drift: uzun virajlarda
+  const here = track.query(kart.x, kart.z, i);
+  const longBend = bendAhead(track, i, 4, 34);
+  if (bot.skill >= BOTS.driftSkill) {
+    if (!kart.drifting) {
+      if (Math.abs(longBend) > 1.0 && speed > cfg.maxSpeed * 0.6 && Math.abs(here.d) < track.roadHalf - 2) {
+        inp.drift = true;
+        inp.steer = Math.sign(longBend);
+        inp.throttle = true;
+        return inp;
+      }
+    } else {
+      const exit = bendAhead(track, i, 0, 18) * kart.driftDir < 0.3;
+      const wide = Math.abs(here.d) > track.roadHalf + 1;
+      inp.drift = !exit && !wide;
+    }
+  }
+
+  if (kart.drifting) {
+    const aim = want + angDiff(want, kart.moveDir) * 0.9;
+    const omega = angDiff(aim, kart.heading) * 3.5;
+    const amount = omega * kart.driftDir / (cfg.turnRate * 0.75);
+    inp.steer = clamp((amount - 0.8) / 0.5, -1, 1) * kart.driftDir;
+  } else {
+    inp.steer = clamp(angDiff(want, kart.heading) * 4, -1, 1);
+  }
+
+  // turbo: bar doluysa ve önü düzse
+  const turn40 = Math.abs(bendAhead(track, i, 0, 55));
+  if (!bot.turbo && kart.bar >= F.bigThreshold && turn40 < 0.35 && !kart.drifting) bot.turbo = true;
+  else if (bot.turbo && (turn40 > 0.6 || kart.bar <= 0)) bot.turbo = false;
+  inp.turbo = bot.turbo;
+
+  const cap = Math.min(allowed, cfg.maxSpeed * bot.skill * (1 + kart.boostExtra));
+  inp.throttle = speed < cap;
+  inp.brake = speed > allowed + 3;
+  return inp;
+}
+
+/* =====================================================================
+   WORLD — tüm arabalar: sürüş, çarpışma, yarış. Saf veri (online'da sunucu döngüsü olur).
+   ===================================================================== */
+// start gridi: 2 sütun × 4 sıra; botlar önde, insanlar arka sıralarda
+function gridSlot(i) { return { back: 8 + Math.floor(i / 2) * 6 + (i % 2) * 3, lane: (i % 2) ? 3.8 : -3.8 }; }
+
+const DRIVERS = [
+  { name: 'Mavi', color: 0x1f8fff },
+  { name: 'Kırmızı', color: 0xe5383b }, { name: 'Yeşil', color: 0x2fbf5b }, { name: 'Mor', color: 0x8d5bd6 },
+  { name: 'Sarı', color: 0xf5c518 }, { name: 'Turuncu', color: 0xff7f1f }, { name: 'Pembe', color: 0xf05fa6 },
+  { name: 'Turkuaz', color: 0x1fc8c0 },
+];
+
+// humanNames: insan sürücülerin adları (id 0'dan başlar); kalan yerlere botCount kadar bot
+function makeRoster(humanNames, botCount) {
+  const roster = humanNames.slice(0, DRIVERS.length).map((name, id) => ({ id, name, color: DRIVERS[id].color, human: true }));
+  const bots = clamp(botCount, 0, DRIVERS.length - roster.length);
+  for (let k = 0; k < bots; k++) {
+    const id = roster.length;
+    roster.push({ id, name: DRIVERS[id].name, color: DRIVERS[id].color, human: false });
+  }
+  return roster;
+}
+
+function createWorld(track, roster, seed = 1) {
+  const cars = roster.map(r => {
+    const kart = createKartState(track);
+    return { id: r.id, name: r.name, color: r.color, human: r.human, kart, race: createRaceState(kart, track), bot: null };
+  });
+  const world = { cars, seed };
+  resetWorld(world, track, seed);
+  return world;
+}
+
+function resetWorld(world, track, seed) {
+  world.seed = seed;
+  const botCount = world.cars.filter(c => !c.human).length;
+  let botIndex = 0, humanIndex = 0;
+  for (const car of world.cars) {
+    const index = car.human ? -1 : botIndex++;
+    const slot = gridSlot(car.human ? botCount + humanIndex++ : index);
+    resetKart(car.kart, track, slot);
+    resetRace(car.race, car.kart, track);
+    car.bot = car.human ? null : createBot(index, seed, botCount);
+  }
+}
+
+// daire çarpışması: arabaları ayırır ve hız alışverişi yapar. Mini turboyu iptal etmez (yalnızca duvar eder).
+function collideKarts(karts, track) {
+  const hits = [];
+  const min = F.bumpRadius * 2, limit = track.wallDist - F.kartRadius;
+  const keepInside = k => {
+    const q = track.query(k.x, k.z, k.trackIdx);
+    const over = Math.abs(q.d) - limit;
+    if (over > 0) { k.x -= q.nx * Math.sign(q.d) * over; k.z -= q.nz * Math.sign(q.d) * over; }
+  };
+  const setVelocity = (k, vx, vz) => {
+    const mag = Math.hypot(vx, vz);
+    if (mag < 0.3) { k.speed = 0; k.moveDir = k.heading; return; }
+    const sg = vx * Math.sin(k.heading) + vz * Math.cos(k.heading) >= 0 ? 1 : -1;
+    k.speed = sg * mag; k.moveDir = Math.atan2(sg * vx, sg * vz);
+  };
+  for (let i = 0; i < karts.length; i++) for (let j = i + 1; j < karts.length; j++) {
+    const a = karts[i], b = karts[j];
+    let dx = b.x - a.x, dz = b.z - a.z;
+    let d = Math.hypot(dx, dz);
+    if (d >= min) continue;
+    if (d < 1e-4) { dx = Math.cos(a.heading); dz = -Math.sin(a.heading); d = 1; }
+    const nx = dx / d, nz = dz / d, push = (min - Math.min(d, min)) / 2;
+    a.x -= nx * push; a.z -= nz * push; b.x += nx * push; b.z += nz * push;
+    keepInside(a); keepInside(b);
+    const avx = Math.sin(a.moveDir) * a.speed, avz = Math.cos(a.moveDir) * a.speed;
+    const bvx = Math.sin(b.moveDir) * b.speed, bvz = Math.cos(b.moveDir) * b.speed;
+    const vn = (bvx - avx) * nx + (bvz - avz) * nz;
+    if (vn >= 0) continue; // zaten uzaklaşıyorlar
+    const imp = -(1 + F.bumpBounce) * vn / 2;
+    setVelocity(a, avx - nx * imp, avz - nz * imp);
+    setVelocity(b, bvx + nx * imp, bvz + nz * imp);
+    if (-vn > 1.5) hits.push({ i, j, strength: -vn });
+  }
+  return hits;
+}
+
+// inputs: { [arabaId]: girdi } — yalnızca insan arabalar için. tuningModified: tek başına modda rekor uygunluğu.
+function stepWorld(world, inputs, dt, track, cfg, tuningModified = false) {
+  const events = [];
+  const karts = world.cars.map(c => c.kart);
+  for (const car of world.cars) {
+    const input = car.race.phase === 'finished' ? NEUTRAL_INPUT
+      : car.bot ? botInput(car.bot, car.kart, track, cfg, dt, karts) : (inputs[car.id] || NEUTRAL_INPUT);
+    for (const e of stepKart(car.kart, input, dt, track, cfg)) events.push({ ...e, car: car.id });
+  }
+  // yarışı bitirenler çarpışmaya girmez (pistte engel olmasınlar)
+  const active = world.cars.filter(c => c.race.phase !== 'finished' && c.kart.startClock >= goTime());
+  for (const h of collideKarts(active.map(c => c.kart), track)) {
+    events.push({ type: 'bump', car: active[h.i].id, other: active[h.j].id, strength: h.strength });
+  }
+  for (const car of world.cars) {
+    for (const e of stepRace(car.race, car.kart, track, dt, car.human && tuningModified)) events.push({ ...e, car: car.id });
+  }
+  return events;
+}
+
+// sıralama: bitirenler süreye göre, diğerleri tur + pist ilerlemesine göre
+function raceProgress(car, track) {
+  const n = track.n, r = car.race, idx = car.kart.trackIdx;
+  let p = r.lapTimes.length * n + idx;
+  // çizginin gerisindeyken (start gridi ya da geri geçiş) bir pist boyu geride say
+  if (idx > n / 2 && (!r.lineSeen || r.nextCp === 0)) p -= n;
+  return p;
+}
+function standings(world, track) {
+  return [...world.cars].sort((a, b) => {
+    const af = a.race.phase === 'finished', bf = b.race.phase === 'finished';
+    if (af && bf) return a.race.total - b.race.total;
+    if (af !== bf) return af ? -1 : 1;
+    return raceProgress(b, track) - raceProgress(a, track);
+  });
+}
+
+// varsayılan pist (sunucu ve istemci aynı pisti kurar)
+const createDefaultTrack = () => createTrack(roundedPath(TRACK_CORNERS, TRACK_START), { roadHalf: 9, wallDist: 14 });
+
+// ağda girdi tek bir sayı olarak taşınır
+const encodeInput = i => (i.throttle ? 1 : 0) | (i.brake ? 2 : 0) | (i.steer > 0 ? 4 : 0) | (i.steer < 0 ? 8 : 0) | (i.drift ? 16 : 0) | (i.turbo ? 32 : 0);
+const decodeInput = b => ({ throttle: !!(b & 1), brake: !!(b & 2), steer: (b & 4 ? 1 : 0) - (b & 8 ? 1 : 0), drift: !!(b & 16), turbo: !!(b & 32) });
+
+export {
+  encodeInput, decodeInput,
+  TUNABLES, F, START, goTime, defaultTuning, TAU, clamp, lerp, angDiff,
+  TRACK_VERSION, roundedPath, createTrack, createDefaultTrack,
+  createKartState, resetKart, stepKart,
+  RACE, createRaceState, resetRace, stepRace, NEUTRAL_INPUT,
+  BOTS, createBot, botInput,
+  DRIVERS, gridSlot, makeRoster, createWorld, resetWorld, collideKarts, stepWorld, raceProgress, standings,
+};

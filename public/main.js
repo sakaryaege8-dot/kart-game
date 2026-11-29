@@ -1,0 +1,487 @@
+// Arayüz, klavye, HUD, harita ve oyun döngüsü
+import {
+  TUNABLES, F, START, goTime, defaultTuning, clamp, TRACK_VERSION, createDefaultTrack,
+  RACE, BOTS, makeRoster, createWorld, resetWorld, stepWorld, standings, NEUTRAL_INPUT,
+} from '/shared/sim.js';
+import { createAudio, isStalled } from './audio.js';
+import { createRenderer } from './render.js';
+import { createOnlineSession } from './net.js';
+
+const STEP = 1 / 60;
+const el = id => document.getElementById(id);
+const store = {
+  get(key) { try { return localStorage.getItem(key); } catch (e) { return null; } },
+  set(key, value) { try { localStorage.setItem(key, value); } catch (e) { /* yoksay */ } },
+};
+const hex = color => '#' + color.toString(16).padStart(6, '0');
+const esc = text => String(text).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+function setText(node, text) { if (node.textContent !== text) node.textContent = text; }
+
+const track = createDefaultTrack();
+const audio = createAudio();
+const view = createRenderer(el('c'), track);
+
+/* ===================== ayarlar (yalnızca tek başına modda kullanılır) ===================== */
+const STORAGE_KEY = 'kartProto.tuning.v1';
+function loadTuning() {
+  const cfg = defaultTuning();
+  try {
+    const saved = JSON.parse(store.get(STORAGE_KEY));
+    for (const [k, t] of Object.entries(TUNABLES)) {
+      if (saved && typeof saved[k] === 'number' && Number.isFinite(saved[k])) cfg[k] = clamp(saved[k], t.min, t.max);
+    }
+  } catch (e) { /* varsayılanlar */ }
+  return cfg;
+}
+const soloCfg = loadTuning();
+const saveTuning = () => store.set(STORAGE_KEY, JSON.stringify(soloCfg));
+const isTuningModified = () => Object.entries(TUNABLES).some(([k, t]) => Math.abs(soloCfg[k] - t.def) > 1e-9);
+
+/* ===================== tek başına oturum (yerel simülasyon) ===================== */
+let soloSeed = 1 + Math.floor(Math.random() * 100000);
+function createSoloSession(running) {
+  const world = createWorld(track, makeRoster(['Sen'], BOTS.count), soloSeed);
+  const me = world.cars[0];
+  let acc = 0;
+  return {
+    online: false, world, me, cfg: soloCfg, running, offset: null,
+    get alpha() { return acc / STEP; },
+    order: () => standings(world, track),
+    raceTime: () => me.race.time,
+    restart() { resetWorld(world, track, ++soloSeed); acc = 0; },
+    update(dt, input, beforeStep) {
+      const events = [];
+      if (this.running) acc += dt;
+      while (acc >= STEP) {
+        beforeStep(world.cars);
+        events.push(...stepWorld(world, { [me.id]: input }, STEP, track, soloCfg, isTuningModified()));
+        acc -= STEP;
+      }
+      return events;
+    },
+  };
+}
+
+let session = null;
+function useSession(next) {
+  session = next;
+  view.setCars(session.world.cars, session.me.id);
+  newRecordThisRace = false;
+  resultsEl.hidden = true;
+  standingsHtml = '';
+  flashText = ''; flashTimer = 0;
+}
+
+/* ===================== klavye ===================== */
+const keys = new Set();
+const GAME_CODES = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
+  'Space', 'ShiftLeft', 'ShiftRight', 'KeyR', 'KeyH', 'KeyM', 'Escape']);
+
+addEventListener('keydown', e => {
+  if (e.target instanceof HTMLInputElement && e.target.type === 'text') {
+    if (e.code === 'Enter') { e.preventDefault(); (e.target.id === 'codeInput' ? el('joinBtn') : el('createBtn')).click(); }
+    return;
+  }
+  if (!GAME_CODES.has(e.code) || screen !== 'game') return;
+  e.preventDefault();
+  // kaydırıcı/buton odaktaysa oklar ve Space onları değiştirmesin
+  if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
+  if (e.code === 'KeyR' && !e.repeat && !session.online) restartSolo();
+  if (e.code === 'KeyH' && !e.repeat) togglePanel();
+  if (e.code === 'KeyM' && !e.repeat) { audio.toggleMute(); showVolume(); }
+  if (e.code === 'Escape' && !e.repeat) goMenu();
+  keys.add(e.code);
+});
+addEventListener('keyup', e => keys.delete(e.code));
+addEventListener('blur', () => keys.clear());
+document.addEventListener('visibilitychange', () => audio.setHidden(document.hidden));
+
+function readInput() {
+  if (screen !== 'game') return NEUTRAL_INPUT;
+  const left = keys.has('KeyA') || keys.has('ArrowLeft');
+  const right = keys.has('KeyD') || keys.has('ArrowRight');
+  return {
+    throttle: keys.has('KeyW') || keys.has('ArrowUp'),
+    brake: keys.has('KeyS') || keys.has('ArrowDown'),
+    steer: (left ? 1 : 0) - (right ? 1 : 0),
+    drift: keys.has('Space'),
+    turbo: keys.has('ShiftLeft') || keys.has('ShiftRight'),
+  };
+}
+
+/* ===================== ekranlar: menü / lobi / oyun ===================== */
+let screen = 'menu';
+function showScreen(name) {
+  screen = name;
+  el('menu').hidden = name !== 'menu';
+  el('lobby').hidden = name !== 'lobby';
+  document.body.classList.toggle('ingame', name === 'game');
+  if (name !== 'game') { keys.clear(); resultsEl.hidden = true; }
+}
+function setMenuError(text) { el('menuError').textContent = text || ''; }
+
+function goMenu(message) {
+  if (socket && room) socket.emit('leave');
+  room = null;
+  useSession(createSoloSession(false));
+  setPanelMode(false);
+  showScreen('menu');
+  setMenuError(message);
+}
+
+function startSolo() {
+  audio.unlock();
+  if (socket && room) socket.emit('leave');
+  room = null;
+  setPanelMode(false);
+  useSession(createSoloSession(true));
+  showScreen('game');
+}
+function restartSolo() { session.restart(); useSession(session); }
+
+/* ===================== online ===================== */
+let socket = null, room = null, rtt = 0.05;
+const nameInput = el('nameInput'), codeInput = el('codeInput');
+nameInput.value = store.get('kartProto.name') || '';
+
+async function connect() {
+  if (socket?.connected) return socket;
+  if (!socket) {
+    const { io } = await import('/socket.io/socket.io.esm.min.js');
+    socket = io({ autoConnect: false, reconnection: false });
+    socket.on('room', onRoom);
+    socket.on('raceStart', start => {
+      setPanelMode(true);
+      useSession(createOnlineSession({
+        track, start, rtt,
+        send: msg => socket.emit('input', msg),
+        onCorrection: (id, dx, dz, dh, dm) => view.shiftPrevious(id, dx, dz, dh, dm),
+      }));
+      showScreen('game');
+    });
+    socket.on('snap', snap => { if (session.online) session.onSnapshot(snap); });
+    socket.on('raceEnd', ({ raceId }) => {
+      if (!session.online || session.raceId !== raceId) return;
+      session.end();
+      showResults();
+    });
+    socket.on('disconnect', () => { if (room) { room = null; goMenu('Sunucu bağlantısı koptu.'); } });
+  }
+  await new Promise((resolve, reject) => {
+    const ok = () => { socket.off('connect_error', fail); resolve(); };
+    const fail = err => { socket.off('connect', ok); reject(err); };
+    socket.once('connect', ok); socket.once('connect_error', fail);
+    socket.connect();
+  });
+  measurePing();
+  return socket;
+}
+function measurePing() {
+  if (!socket?.connected) return;
+  const t0 = performance.now();
+  socket.emit('ping_', () => { rtt = (performance.now() - t0) / 1000; });
+}
+setInterval(measurePing, 2000);
+
+async function enterRoom(event, data) {
+  audio.unlock();
+  setMenuError('');
+  store.set('kartProto.name', nameInput.value.trim());
+  try { await connect(); }
+  catch (e) { setMenuError('Sunucuya bağlanılamadı. Oyun "npm start" ile açık mı?'); return; }
+  socket.timeout(5000).emit(event, data, (err, reply) => {
+    if (err) setMenuError('Sunucu yanıt vermedi.');
+    else if (!reply.ok) setMenuError(reply.error);
+  });
+}
+
+function onRoom(next) {
+  const previous = room;
+  room = next;
+  const host = room.hostId === room.youId;
+  el('roomCode').textContent = room.code;
+  el('playerList').innerHTML = room.players.map(p =>
+    `<li><span>${esc(p.name)}${p.id === room.youId ? ' (sen)' : ''}</span><small>${p.id === room.hostId ? 'oda sahibi' : ''}${p.racing ? ' yarışta' : ''}</small></li>`).join('');
+  el('botsBox').checked = room.bots;
+  el('botsBox').disabled = !host || room.state === 'racing';
+  el('startBtn').hidden = !host;
+  el('startBtn').disabled = room.state === 'racing';
+  setText(el('lobbyStatus'), room.state === 'racing' ? 'Yarış sürüyor — bir sonrakinde sen de varsın.'
+    : host ? `${room.players.length}/8 oyuncu. Hazır olunca başlat.` : `${room.players.length}/8 oyuncu. Oda sahibi bekleniyor.`);
+
+  const inRace = session.online && screen === 'game';
+  if (!inRace) { if (screen !== 'lobby') showScreen('lobby'); }
+  else if (room.state === 'lobby') { useSession(createSoloSession(false)); showScreen('lobby'); }
+  else if (previous?.state !== room.state || previous?.hostId !== room.hostId) updateResultButtons();
+}
+
+el('createBtn').addEventListener('click', () => enterRoom('create', { name: nameInput.value }));
+el('joinBtn').addEventListener('click', () => {
+  if (codeInput.value.trim().length !== 5) { setMenuError('Oda kodu 5 karakter olmalı.'); return; }
+  enterRoom('join', { name: nameInput.value, code: codeInput.value });
+});
+el('soloBtn').addEventListener('click', e => { e.currentTarget.blur(); startSolo(); });
+el('startBtn').addEventListener('click', e => { e.currentTarget.blur(); audio.unlock(); socket.emit('start'); });
+el('botsBox').addEventListener('change', e => socket.emit('setBots', e.target.checked));
+el('leaveBtn').addEventListener('click', () => goMenu());
+el('menuBtn').addEventListener('click', () => goMenu());
+el('copyCode').addEventListener('click', async e => {
+  const btn = e.currentTarget;
+  try { await navigator.clipboard.writeText(room.code); btn.textContent = 'Kopyalandı ✓'; }
+  catch (err) { btn.textContent = 'Kopyalanamadı'; }
+  setTimeout(() => (btn.textContent = 'Kodu kopyala'), 1400);
+});
+
+/* ===================== ayar paneli ===================== */
+const valEls = {}, inputs = {};
+const decimals = step => (String(step).split('.')[1] || '').length;
+function showTuning() {
+  for (const [k, t] of Object.entries(TUNABLES)) { inputs[k].value = soloCfg[k]; valEls[k].textContent = t.fmt(soloCfg[k]); }
+}
+for (const [k, t] of Object.entries(TUNABLES)) {
+  const row = document.createElement('label');
+  row.className = 'row';
+  row.innerHTML = `<span class="nm">${t.label}</span><span class="val"></span>
+    <input type="range" min="${t.min}" max="${t.max}" step="${t.step}">`;
+  const input = row.querySelector('input');
+  valEls[k] = row.querySelector('.val');
+  inputs[k] = input;
+  input.addEventListener('input', () => {
+    soloCfg[k] = Number((Math.round(parseFloat(input.value) / t.step) * t.step).toFixed(decimals(t.step)));
+    valEls[k].textContent = t.fmt(soloCfg[k]);
+    saveTuning();
+  });
+  input.addEventListener('change', () => input.blur());
+  el('sliders').appendChild(row);
+}
+showTuning();
+el('resetCfg').addEventListener('click', e => { Object.assign(soloCfg, defaultTuning()); showTuning(); saveTuning(); e.currentTarget.blur(); });
+el('copyCfg').addEventListener('click', async e => {
+  const btn = e.currentTarget; btn.blur();
+  const text = JSON.stringify(soloCfg, null, 2);
+  try { await navigator.clipboard.writeText(text); btn.textContent = 'Kopyalandı ✓'; }
+  catch (err) { btn.textContent = 'Kopyalanamadı'; console.log(text); }
+  setTimeout(() => (btn.textContent = 'Değerleri kopyala'), 1400);
+});
+function setPanelMode(online) {
+  el('panel').classList.toggle('online', online);
+  setText(el('panelTitle'), online ? 'ONLINE' : 'AYARLAR');
+}
+function togglePanel() {
+  const p = el('panel'); p.classList.toggle('collapsed');
+  el('toggle').textContent = p.classList.contains('collapsed') ? '+' : '–';
+}
+el('toggle').addEventListener('click', e => { togglePanel(); e.currentTarget.blur(); });
+
+const volInput = el('volume');
+function showVolume() {
+  volInput.value = audio.prefs.volume;
+  el('volumeVal').textContent = audio.prefs.muted ? 'kapalı (M)' : Math.round(audio.prefs.volume * 100) + '%';
+}
+volInput.addEventListener('input', () => { audio.setVolume(parseFloat(volInput.value)); showVolume(); });
+volInput.addEventListener('change', () => volInput.blur());
+showVolume();
+
+/* ===================== süreler, rekor, sonuç ekranı ===================== */
+const RECORD_KEY = 'kartProto.bestLap.track' + TRACK_VERSION;
+let record = (() => { const v = parseFloat(store.get(RECORD_KEY)); return Number.isFinite(v) && v > 0 ? v : null; })();
+let newRecordThisRace = false;
+function fmtTime(sec) {
+  const cs = Math.max(0, Math.floor(sec * 100));
+  return Math.floor(cs / 6000) + ':' + String(Math.floor(cs / 100) % 60).padStart(2, '0') + '.' + String(cs % 100).padStart(2, '0');
+}
+const lapNoEl = el('lapNo'), lapTimeEl = el('lapTime'), totalTimeEl = el('totalTime'), bestTimeEl = el('bestTime');
+const resultsEl = el('results');
+
+let standingsHtml = '';
+function updateStandingsTable() {
+  const html = session.order().map((c, i) => {
+    const time = c.race.phase === 'finished' ? fmtTime(c.race.total) : session.ended ? 'bitiremedi' : 'yarışıyor';
+    return `<tr class="${c === session.me ? 'me' : ''}"><td>${i + 1}. <i style="background:${hex(c.color)}"></i>${esc(c.name)}</td><td>${time}</td></tr>`;
+  }).join('');
+  if (html !== standingsHtml) { standingsHtml = html; el('standTable').innerHTML = html; }
+}
+
+function updateResultButtons() {
+  const again = el('again'), back = el('toLobbyBtn');
+  if (!session.online) { again.hidden = false; again.disabled = false; again.textContent = 'Tekrar'; back.hidden = true; return; }
+  const host = room && room.hostId === room.youId, over = room?.state === 'results';
+  again.hidden = false;
+  again.disabled = !(host && over);
+  again.textContent = !over ? 'Diğerleri bekleniyor…' : host ? 'Tekrar' : 'Oda sahibi bekleniyor…';
+  back.hidden = !(host && over);
+}
+
+function showResults() {
+  const race = session.me.race, place = session.order().indexOf(session.me) + 1;
+  setText(el('resTitle'), race.phase === 'finished' ? `YARIŞ BİTTİ — ${place}. oldun` : 'SÜRE DOLDU');
+  standingsHtml = '';
+  updateStandingsTable();
+  const best = race.lapTimes.length ? Math.min(...race.lapTimes) : null;
+  el('resTable').innerHTML = race.lapTimes.map((t, i) =>
+    `<tr class="${t === best ? 'best' : ''}"><td>Tur ${i + 1}${race.lapEligible[i] ? '' : ' *'}</td><td>${fmtTime(t)}</td></tr>`).join('') +
+    (race.phase === 'finished' ? `<tr class="total"><td>Toplam</td><td>${fmtTime(race.total)}</td></tr>` : '');
+  const note = el('recordNote');
+  note.className = newRecordThisRace ? 'new' : '';
+  let text = newRecordThisRace ? 'YENİ REKOR: ' + fmtTime(record) : record ? 'Rekor tur: ' + fmtTime(record) : 'Henüz rekor yok';
+  if (race.lapEligible.includes(false)) text += ' · * ayarlar değişik, rekor sayılmaz';
+  note.textContent = text;
+  updateResultButtons();
+  resultsEl.hidden = false;
+}
+
+el('again').addEventListener('click', e => {
+  e.currentTarget.blur();
+  if (session.online) socket.emit('start'); else restartSolo();
+});
+el('toLobbyBtn').addEventListener('click', () => socket.emit('toLobby'));
+el('resMenuBtn').addEventListener('click', () => goMenu());
+
+function handleRaceEvent(ev) {
+  if (ev.type === 'lap') {
+    let msg = `tur ${ev.number}: ${fmtTime(ev.time)}`;
+    if (!ev.eligible) msg += '<small>ayarlar değişik, rekor sayılmaz</small>';
+    else if (record === null || ev.time < record) {
+      record = ev.time; store.set(RECORD_KEY, String(record)); newRecordThisRace = true;
+      msg += '<small>yeni rekor!</small>';
+    }
+    if (ev.number === RACE.laps - 1) msg += '<small>SON TUR</small>';
+    flashText = msg; flashTimer = 2.2;
+  }
+  if (ev.type === 'lapRejected') { flashText = 'tur sayılmadı<small>kontrol noktası atlandı</small>'; flashTimer = 1.8; }
+  if (ev.type === 'finish') { flashTimer = 0; showResults(); }
+}
+
+let flashText = '', flashTimer = 0;
+function handleEvents(events) {
+  for (const ev of events) {
+    const mine = ev.car === session.me.id || ev.other === session.me.id;
+    if (ev.type === 'blowup') view.smokeBurst(ev.car, mine ? 18 : 10);
+    audio.onEvent(ev, mine);
+    if (!mine) continue;
+    if (ev.type === 'mini') { flashText = 'mini turbo'; flashTimer = 0.6; }
+    if (ev.type === 'startBoost') { flashText = 'süper kalkış!'; flashTimer = 1.0; }
+    if (ev.type === 'blowup') view.shake(0.35);
+    if (ev.type === 'big') { flashText = ''; flashTimer = 0; }
+    if (ev.type === 'wall') view.shake(Math.min(0.6, ev.strength / 20));
+    if (ev.type === 'bump') view.shake(Math.min(0.4, ev.strength / 30));
+    if (ev.car === session.me.id) handleRaceEvent(ev);
+  }
+}
+
+/* ===================== HUD ===================== */
+const countdownEl = el('countdown');
+const spdEl = el('spd'), barEl = el('bar'), fillEl = el('fill'), barPctEl = el('barPct'), statusEl = el('status');
+
+function updateHud(dt) {
+  const kart = session.me.kart, race = session.me.race;
+  setText(spdEl, String(Math.round(Math.abs(kart.speed) * 3.6)));
+  spdEl.classList.toggle('boost', kart.boostExtra > 0.01);
+  fillEl.style.width = (kart.bar * 100).toFixed(1) + '%';
+  setText(barPctEl, Math.floor(kart.bar * 100) + '%');
+  barEl.classList.toggle('ready', kart.bar >= F.bigThreshold);
+  barEl.classList.toggle('active', kart.bigActive);
+  barEl.classList.toggle('filling', kart.filling);
+
+  // geri sayım
+  const t = kart.startClock, go = goTime();
+  let cd = '', cls = '';
+  if (screen === 'game') {
+    if (t < 0) { cd = 'HAZIR'; cls = 'small'; }
+    else if (t < go) cd = String(3 - Math.floor(t / START.stepSec));
+    else if (t < go + 0.8) { cd = 'GO!'; cls = 'go'; }
+  }
+  if (countdownEl.textContent !== cd) {
+    countdownEl.textContent = cd;
+    if (cd === 'GO!') audio.go(); else if (cd && cd !== 'HAZIR') audio.beep();
+  }
+  if (countdownEl.className !== cls) countdownEl.className = cls;
+
+  flashTimer = Math.max(0, flashTimer - dt);
+  let html = '';
+  if (screen !== 'game') html = '';
+  else if (isStalled(kart)) html = '<span style="color:#ff5a3c">MOTOR PATLADI</span>';
+  else if (kart.bigActive) html = '<span style="color:var(--accent)">TURBO!</span>';
+  else if (flashTimer > 0) html = `<span style="color:var(--blue)">${flashText}</span>`;
+  else if (kart.drifting) {
+    if (kart.driftHitWall) html = 'DRIFT<small>duvara çarptın — minik turbo yok</small>';
+    else if (kart.driftTime >= F.miniMinTime) html = '<span style="color:var(--blue)">DRIFT</span><small>bırak → minik turbo</small>';
+    else html = 'DRIFT';
+  }
+  if (statusEl.dataset.html !== html) { statusEl.dataset.html = html; statusEl.innerHTML = html; }
+
+  // yarış kutusu
+  setText(el('posNo'), `${session.order().indexOf(session.me) + 1}./${session.world.cars.length}`);
+  setText(lapNoEl, `${race.lap}/${RACE.laps}`);
+  const total = session.raceTime();
+  const lapNow = race.phase === 'finished' ? race.lapTimes[race.lapTimes.length - 1] : total - race.lapStart;
+  setText(lapTimeEl, fmtTime(lapNow));
+  setText(totalTimeEl, fmtTime(total));
+  setText(bestTimeEl, record === null ? '–' : fmtTime(record));
+  if (!resultsEl.hidden) updateStandingsTable();
+}
+
+/* ===================== küçük harita (sabit yönlü) ===================== */
+const mapCanvas = el('map'), mapCtx = mapCanvas.getContext('2d');
+const mapBase = document.createElement('canvas');
+mapBase.width = mapCanvas.width; mapBase.height = mapCanvas.height;
+let mapView;
+{
+  let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+  for (let i = 0; i < track.n; i++) {
+    minX = Math.min(minX, track.px[i]); maxX = Math.max(maxX, track.px[i]);
+    minZ = Math.min(minZ, track.pz[i]); maxZ = Math.max(maxZ, track.pz[i]);
+  }
+  const pad = track.roadHalf + 8;
+  const k = Math.min(mapBase.width / (maxX - minX + pad * 2), mapBase.height / (maxZ - minZ + pad * 2));
+  mapView = { k, ox: mapBase.width / 2 - (minX + maxX) / 2 * k, oz: mapBase.height / 2 - (minZ + maxZ) / 2 * k };
+  const g = mapBase.getContext('2d');
+  g.beginPath();
+  for (let i = 0; i < track.n; i++) g[i ? 'lineTo' : 'moveTo'](mapView.ox + track.px[i] * k, mapView.oz + track.pz[i] * k);
+  g.closePath(); g.lineJoin = 'round';
+  g.strokeStyle = '#e9edf5'; g.lineWidth = track.roadHalf * 2 * k + 4; g.stroke();
+  g.strokeStyle = '#4b4f58'; g.lineWidth = track.roadHalf * 2 * k; g.stroke();
+  const x0 = mapView.ox + track.px[0] * k, z0 = mapView.oz + track.pz[0] * k, h = track.roadHalf * k + 3;
+  g.strokeStyle = '#ffb21f'; g.lineWidth = 5; g.beginPath();
+  g.moveTo(x0 - track.nx[0] * h, z0 - track.nz[0] * h); g.lineTo(x0 + track.nx[0] * h, z0 + track.nz[0] * h); g.stroke();
+}
+function drawMinimap() {
+  mapCtx.clearRect(0, 0, mapCanvas.width, mapCanvas.height);
+  mapCtx.drawImage(mapBase, 0, 0);
+  // oyuncu en son çizilir (üstte kalsın)
+  const cars = [...session.world.cars].sort((a, b) => (a === session.me) - (b === session.me));
+  for (const car of cars) {
+    const p = car.kart, size = car === session.me ? 1 : 0.7;
+    mapCtx.save();
+    mapCtx.translate(mapView.ox + p.x * mapView.k, mapView.oz + p.z * mapView.k);
+    mapCtx.rotate(Math.atan2(Math.cos(p.heading), Math.sin(p.heading)));
+    mapCtx.scale(size, size);
+    mapCtx.beginPath(); mapCtx.moveTo(14, 0); mapCtx.lineTo(-9, 9); mapCtx.lineTo(-4, 0); mapCtx.lineTo(-9, -9); mapCtx.closePath();
+    mapCtx.fillStyle = hex(car.color); mapCtx.strokeStyle = '#10141e'; mapCtx.lineWidth = 3;
+    mapCtx.stroke(); mapCtx.fill();
+    mapCtx.restore();
+  }
+}
+
+/* ===================== oyun döngüsü ===================== */
+let last = performance.now();
+function frame(now) {
+  const dt = Math.min(0.1, Math.max(0, (now - last) / 1000));
+  last = now;
+  const input = readInput();
+  handleEvents(session.update(dt, input, view.snapshot));
+  view.render({
+    cars: session.world.cars, me: session.me, alpha: session.alpha, dt,
+    steer: input.steer, maxSpeed: session.cfg.maxSpeed, offset: session.offset,
+  });
+  updateHud(dt);
+  audio.update(session.world.cars, session.me, input, screen === 'game' && session.running);
+  drawMinimap();
+  requestAnimationFrame(frame);
+}
+
+goMenu();
+requestAnimationFrame(frame);
+
+// hata ayıklama / test için
+window.__kart = { track, audio, keys, view, soloCfg, RACE, get session() { return session; }, get room() { return room; }, get socket() { return socket; } };

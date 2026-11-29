@@ -1,0 +1,136 @@
+import { F, goTime, clamp } from '/shared/sim.js';
+
+export const isStalled = k => k.startResult === 'blown' && (k.startClock < goTime() || k.stallTimer > 0);
+
+/* =====================================================================
+   AUDIO — WebAudio ile kodda üretilen sesler (dosya yok).
+   Yalnızca durum ve olayları okur; simülasyona dokunmaz.
+   ===================================================================== */
+const AUDIO_KEY = 'kartProto.audio.v1';
+export function createAudio() {
+  const prefs = { volume: 0.6, muted: false };
+  try {
+    const saved = JSON.parse(localStorage.getItem(AUDIO_KEY));
+    if (saved && Number.isFinite(saved.volume)) { prefs.volume = clamp(saved.volume, 0, 1); prefs.muted = !!saved.muted; }
+  } catch (e) { /* varsayılanlar */ }
+  const save = () => { try { localStorage.setItem(AUDIO_KEY, JSON.stringify(prefs)); } catch (e) { /* yoksay */ } };
+
+  let ctx = null, master, noiseBuf, engines, screech, jet;
+
+  function engineVoice() {
+    const a = ctx.createOscillator(), b = ctx.createOscillator();
+    const filter = ctx.createBiquadFilter(), gain = ctx.createGain();
+    a.type = 'sawtooth'; b.type = 'square';
+    filter.type = 'lowpass'; filter.frequency.value = 500;
+    gain.gain.value = 0;
+    a.connect(filter); b.connect(filter); filter.connect(gain); gain.connect(master);
+    a.start(); b.start();
+    return { a, b, filter, gain };
+  }
+  function noiseLoop(type, freq, q) {
+    const src = ctx.createBufferSource(), filter = ctx.createBiquadFilter(), gain = ctx.createGain();
+    src.buffer = noiseBuf; src.loop = true;
+    filter.type = type; filter.frequency.value = freq; filter.Q.value = q;
+    gain.gain.value = 0;
+    src.connect(filter); filter.connect(gain); gain.connect(master);
+    src.start();
+    return { filter, gain };
+  }
+  const smooth = (param, value, tc = 0.05) => param.setTargetAtTime(value, ctx.currentTime, tc);
+  const level = () => prefs.muted ? 0 : prefs.volume;
+
+  // tek seferlik sesler
+  function tone(freq, dur, { type = 'square', vol = 0.2, to = freq, delay = 0 } = {}) {
+    if (!ctx) return;
+    const t = ctx.currentTime + delay, osc = ctx.createOscillator(), g = ctx.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(freq, t);
+    osc.frequency.exponentialRampToValueAtTime(Math.max(20, to), t + dur);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(Math.max(0.0002, vol), t + 0.01);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    osc.connect(g); g.connect(master);
+    osc.start(t); osc.stop(t + dur + 0.02);
+  }
+  function burst(dur, freq, { vol = 0.4, to = freq, type = 'lowpass', q = 0.7 } = {}) {
+    if (!ctx) return;
+    const t = ctx.currentTime, src = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g = ctx.createGain();
+    src.buffer = noiseBuf; src.loop = true;
+    f.type = type; f.Q.value = q;
+    f.frequency.setValueAtTime(freq, t);
+    f.frequency.exponentialRampToValueAtTime(Math.max(40, to), t + dur);
+    g.gain.setValueAtTime(Math.max(0.0002, vol), t);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    src.connect(f); f.connect(g); g.connect(master);
+    src.start(t); src.stop(t + dur + 0.02);
+  }
+
+  return {
+    prefs,
+    get state() { return ctx ? ctx.state : 'locked'; },
+    get gainValue() { return master ? master.gain.value : 0; },
+    unlock() {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      if (!ctx) {
+        ctx = new AC();
+        master = ctx.createGain(); master.gain.value = level();
+        const limiter = ctx.createDynamicsCompressor();
+        master.connect(limiter); limiter.connect(ctx.destination);
+        noiseBuf = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
+        const data = noiseBuf.getChannelData(0);
+        for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+        engines = [engineVoice(), engineVoice(), engineVoice()]; // oyuncu + en yakın 2 bot
+        screech = noiseLoop('bandpass', 1900, 7);
+        jet = noiseLoop('lowpass', 900, 1);
+      }
+      ctx.resume();
+    },
+    setHidden(hidden) { if (ctx) { if (hidden) ctx.suspend(); else ctx.resume(); } },
+    setVolume(v) { prefs.volume = clamp(v, 0, 1); prefs.muted = false; save(); if (ctx) smooth(master.gain, level(), 0.02); },
+    toggleMute() { prefs.muted = !prefs.muted; save(); if (ctx) smooth(master.gain, level(), 0.02); },
+
+    update(cars, player, input, running) {
+      if (!ctx) return;
+      const me = player.kart;
+      const near = cars.filter(c => c !== player)
+        .map(c => ({ k: c.kart, d: Math.hypot(c.kart.x - me.x, c.kart.z - me.z) }))
+        .sort((a, b) => a.d - b.d).slice(0, 2);
+      const voices = [{ k: me, vol: 0.11, gas: input.throttle }];
+      for (const o of near) voices.push({ k: o.k, vol: 0.05 * clamp(1 - o.d / 45, 0, 1), gas: false });
+      engines.forEach((e, i) => {
+        const v = voices[i];
+        if (!v || !running) { smooth(e.gain.gain, 0); return; }
+        const speedN = Math.abs(v.k.speed) / 28;
+        const gear = (Math.min(speedN, 0.999) * 3) % 1;       // vites hissi
+        let f = 48 + speedN * 70 + gear * 35 + v.k.boostExtra * 60 + i * 4;
+        if (v.k.startClock < goTime() && v.gas) f = 120;      // geri sayımda gaz
+        let vol = v.vol * (v.gas || speedN > 0.3 ? 1 : 0.6);
+        if (isStalled(v.k)) { f = 38; vol *= Math.random() < 0.5 ? 1 : 0.15; }
+        smooth(e.a.frequency, f); smooth(e.b.frequency, f * 0.5);
+        smooth(e.filter.frequency, 250 + f * 5);
+        smooth(e.gain.gain, vol, 0.04);
+      });
+      const sliding = running && me.drifting && Math.abs(me.slip) > F.slipThreshold;
+      smooth(screech.gain.gain, sliding ? 0.05 + Math.min(0.09, Math.abs(me.slip) * 0.2) : 0);
+      smooth(screech.filter.frequency, me.filling ? 2300 : 1800);
+      smooth(jet.gain.gain, running && me.bigActive ? 0.3 : 0);
+      smooth(jet.filter.frequency, me.bigActive ? 1400 : 600, 0.2);
+    },
+
+    beep() { tone(440, 0.22, { vol: 0.22 }); },
+    go() { tone(880, 0.5, { vol: 0.25 }); },
+    onEvent(ev, mine) {
+      if (!ctx) return;
+      if (ev.type === 'blowup') { burst(0.8, 1600, { vol: mine ? 0.6 : 0.2, to: 80 }); tone(180, 0.6, { type: 'sawtooth', vol: mine ? 0.25 : 0.08, to: 35 }); }
+      if (!mine) return;
+      if (ev.type === 'mini') { burst(0.3, 600, { vol: 0.2, to: 2600, type: 'bandpass', q: 2 }); tone(500, 0.18, { type: 'triangle', vol: 0.15, to: 900 }); }
+      if (ev.type === 'big' || ev.type === 'startBoost') { burst(0.6, 300, { vol: 0.45, to: 3500, type: 'bandpass', q: 1.5 }); tone(200, 0.5, { type: 'sawtooth', vol: 0.14, to: 700 }); }
+      if (ev.type === 'wall') { const v = clamp(ev.strength / 20, 0.15, 0.7); burst(0.25, 700, { vol: v, to: 120 }); tone(110, 0.2, { type: 'sine', vol: v * 0.6, to: 45 }); }
+      if (ev.type === 'bump') { const v = clamp(ev.strength / 18, 0.12, 0.5); burst(0.12, 1200, { vol: v * 0.6, to: 200 }); tone(160, 0.12, { type: 'triangle', vol: v * 0.6, to: 80 }); }
+      if (ev.type === 'lap') { tone(660, 0.12, { vol: 0.18 }); tone(990, 0.2, { vol: 0.18, delay: 0.12 }); }
+      if (ev.type === 'lapRejected') tone(150, 0.4, { type: 'sawtooth', vol: 0.2, to: 110 });
+      if (ev.type === 'finish') [523, 659, 784, 1047].forEach((f, i) => tone(f, i === 3 ? 0.6 : 0.16, { vol: 0.2, delay: 0.25 + i * 0.15 }));
+    },
+  };
+}

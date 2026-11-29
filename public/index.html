@@ -1,0 +1,221 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Kart Prototipi</title>
+<style>
+  :root {
+    --panel: rgba(16, 20, 30, 0.82);
+    --line: rgba(255, 255, 255, 0.12);
+    --text: #e9edf5;
+    --muted: #9aa4b6;
+    --accent: #ff8a1f;
+    --ready: #ffb21f;
+    --blue: #4fb6ff;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #8ec5ec; font-family: system-ui, "Segoe UI", sans-serif; color: var(--text); }
+  canvas#c { display: block; width: 100vw; height: 100vh; }
+
+  #panel {
+    position: fixed; top: 12px; left: 12px; width: 270px;
+    background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+    padding: 10px 12px; font-size: 13px; user-select: none; backdrop-filter: blur(4px);
+  }
+  #panel .ph { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
+  #panel .ph b { font-size: 13px; letter-spacing: .04em; }
+  #panel.collapsed #body { display: none; }
+  .row { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; margin: 8px 0; }
+  .row .nm { color: var(--muted); }
+  .row .val { font-variant-numeric: tabular-nums; }
+  .row input { grid-column: 1 / -1; width: 100%; accent-color: var(--accent); }
+  .btns { display: flex; gap: 8px; margin-top: 10px; }
+  button {
+    font: inherit; color: var(--text); background: rgba(255,255,255,.08);
+    border: 1px solid var(--line); border-radius: 6px; padding: 5px 10px; cursor: pointer;
+  }
+  button:hover { background: rgba(255,255,255,.16); }
+  .btns button { flex: 1; }
+  #toggle { padding: 0 8px; }
+
+  #help {
+    position: fixed; left: 50%; bottom: 12px; transform: translateX(-50%);
+    background: var(--panel); border: 1px solid var(--line); border-radius: 8px;
+    padding: 6px 12px; font-size: 12px; color: var(--muted); white-space: nowrap;
+  }
+  #status {
+    position: fixed; top: 9%; left: 50%; transform: translateX(-50%);
+    font-size: 26px; font-weight: 800; letter-spacing: .06em; text-shadow: 0 2px 8px rgba(0,0,0,.5);
+    pointer-events: none; text-align: center;
+  }
+  #status small { display: block; font-size: 13px; font-weight: 600; opacity: .85; letter-spacing: .02em; }
+  #countdown {
+    position: fixed; top: 30%; left: 50%; transform: translate(-50%, -50%);
+    font-size: 110px; font-weight: 900; color: #fff; pointer-events: none;
+    text-shadow: 0 4px 0 #1a1d26, 0 0 24px rgba(0,0,0,.4);
+  }
+  #countdown.small { font-size: 48px; letter-spacing: .1em; }
+  #countdown.go { color: #5be37a; }
+
+  #gauge {
+    position: fixed; right: 16px; bottom: 16px; width: 230px;
+    background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px;
+  }
+  #spdWrap { display: flex; align-items: baseline; gap: 6px; }
+  #spd { font-size: 46px; font-weight: 800; font-variant-numeric: tabular-nums; line-height: 1; }
+  #spd.boost { color: var(--accent); }
+  .unit { color: var(--muted); font-size: 13px; }
+  #barLbl { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); margin: 10px 0 4px; letter-spacing: .08em; }
+  #bar { position: relative; height: 16px; border-radius: 8px; background: rgba(255,255,255,.08); overflow: hidden; border: 1px solid var(--line); }
+  #fill { position: absolute; inset: 0 auto 0 0; width: 0%; background: #6c7a92; transition: background .15s; }
+  #bar.ready #fill { background: var(--ready); }
+  #bar.active #fill { background: var(--accent); animation: pulse .25s infinite alternate; }
+  #bar.filling { box-shadow: 0 0 10px var(--blue); }
+  #mark { position: absolute; top: -2px; bottom: -2px; left: 50%; width: 2px; background: #fff; opacity: .9; }
+  @keyframes pulse { from { filter: brightness(1); } to { filter: brightness(1.5); } }
+
+  #side { position: fixed; top: 12px; right: 16px; width: 200px; display: flex; flex-direction: column; gap: 8px; pointer-events: none; }
+  #raceBox, #mapBox { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; }
+  #raceBox { padding: 8px 12px; font-variant-numeric: tabular-nums; }
+  #raceBox div { display: flex; justify-content: space-between; align-items: baseline; font-size: 13px; }
+  #raceBox span { color: var(--muted); }
+  #lapNo { font-size: 20px; }
+  #mapBox { padding: 6px; }
+  #map { display: block; width: 100%; height: auto; }
+
+  #results { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; background: rgba(8, 10, 16, .55); z-index: 10; }
+  #results[hidden] { display: none; }
+  #card { width: min(520px, calc(100vw - 32px)); max-height: calc(100vh - 24px); overflow: auto; background: #141925; border: 1px solid var(--line); border-radius: 14px; padding: 14px 20px; text-align: center; font-variant-numeric: tabular-nums; }
+  #card h2 { margin: 0 0 8px; font-size: 20px; letter-spacing: .06em; }
+  #resCols { display: flex; flex-wrap: wrap; gap: 6px 22px; align-items: flex-start; }
+  #card table { flex: 1 1 200px; border-collapse: collapse; font-size: 13px; }
+  #card td { padding: 3px 4px; border-bottom: 1px solid var(--line); text-align: left; }
+  #card td i { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 6px; }
+  #card tr.me td { background: rgba(79, 182, 255, .18); font-weight: 700; }
+  .overlay { position: fixed; inset: 0; z-index: 20; display: flex; align-items: center; justify-content: center; background: rgba(8, 10, 16, .5); }
+  .overlay[hidden] { display: none; }
+  .box { width: min(360px, calc(100vw - 32px)); max-height: calc(100vh - 24px); overflow: auto; background: #141925; border: 1px solid var(--line); border-radius: 14px; padding: 16px 20px; text-align: center; }
+  .box h1 { margin: 0 0 10px; font-size: 22px; letter-spacing: .08em; }
+  .box input[type=text] { width: 100%; font: inherit; padding: 8px 10px; border-radius: 6px; border: 1px solid var(--line); background: #0d111a; color: var(--text); text-align: center; }
+  .box button { padding: 8px 12px; font-weight: 600; }
+  .box button.primary { background: var(--accent); border: 0; color: #1a1208; }
+  .box button.wide { width: 100%; margin-top: 8px; }
+  button[hidden] { display: none; }
+  button:disabled { opacity: .55; cursor: default; }
+  .join { display: flex; gap: 8px; margin-top: 8px; }
+  .join input { text-transform: uppercase; letter-spacing: .2em; }
+  .sep { border-top: 1px solid var(--line); margin: 12px 0 4px; }
+  #menuError { min-height: 18px; margin-top: 8px; font-size: 13px; color: #ff8a75; }
+  #roomCode { font-size: 38px; font-weight: 900; letter-spacing: .22em; color: var(--ready); user-select: all; }
+  #playerList { list-style: none; margin: 10px 0; padding: 0; text-align: left; }
+  #playerList li { display: flex; justify-content: space-between; padding: 4px 6px; border-bottom: 1px solid var(--line); font-size: 14px; }
+  #playerList small { color: var(--muted); }
+  #lobbyStatus { font-size: 13px; color: var(--muted); margin: 8px 0 0; }
+  body:not(.ingame) #panel, body:not(.ingame) #side, body:not(.ingame) #gauge, body:not(.ingame) #help { display: none; }
+  #panel.online #sliders, #panel.online .btns { display: none; }
+  #menuBtn { width: 100%; margin-top: 4px; }
+  .resBtns { display: flex; gap: 8px; margin-top: 8px; }
+  .resBtns button { flex: 1; }
+  #card td + td { text-align: right; }
+  #card tr.best td { color: var(--ready); }
+  #card tr.total td { font-size: 18px; font-weight: 800; border-bottom: 0; padding-top: 10px; }
+  #recordNote { margin: 8px 0 10px; font-size: 13px; color: var(--muted); }
+  #recordNote.new { color: var(--ready); font-weight: 800; font-size: 16px; }
+  #again { width: 100%; padding: 10px; font-weight: 700; background: var(--accent); border: 0; color: #1a1208; }
+  #again:hover { background: var(--ready); }
+
+  @media (max-width: 640px) {
+    #panel { width: calc(100vw - 32px); left: 16px; }
+    #help { display: none; }
+    #gauge { width: 180px; }
+    #side { top: auto; bottom: 150px; width: 130px; }
+  }
+</style>
+<script type="importmap">
+{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js" } }
+</script>
+</head>
+<body>
+<canvas id="c"></canvas>
+
+<div id="panel">
+  <div class="ph"><b id="panelTitle">AYARLAR</b><button id="toggle" title="Paneli gizle/göster (H)">–</button></div>
+  <div id="body">
+    <div id="sliders"></div>
+    <div class="btns">
+      <button id="resetCfg">Sıfırla</button>
+      <button id="copyCfg">Değerleri kopyala</button>
+    </div>
+    <label class="row"><span class="nm">Ses düzeyi</span><span class="val" id="volumeVal"></span>
+      <input type="range" id="volume" min="0" max="1" step="0.05"></label>
+    <button id="menuBtn">Menü (Esc)</button>
+  </div>
+</div>
+
+<div id="status"></div>
+<div id="countdown"></div>
+
+<div id="side">
+  <div id="raceBox">
+    <div><span>SIRA</span><b id="posNo">–</b></div>
+    <div><span>TUR</span><b id="lapNo">1/3</b></div>
+    <div><span>Bu tur</span><b id="lapTime">0:00.00</b></div>
+    <div><span>Toplam</span><b id="totalTime">0:00.00</b></div>
+    <div><span>En iyi tur</span><b id="bestTime">–</b></div>
+  </div>
+  <div id="mapBox"><canvas id="map" width="376" height="320"></canvas></div>
+</div>
+
+<div id="results" hidden>
+  <div id="card">
+    <h2 id="resTitle">YARIŞ BİTTİ</h2>
+    <div id="resCols">
+      <table id="standTable"></table>
+      <table id="resTable"></table>
+    </div>
+    <div id="recordNote"></div>
+    <button id="again">Tekrar</button>
+    <div class="resBtns"><button id="toLobbyBtn" hidden>Lobiye dön</button><button id="resMenuBtn">Menü</button></div>
+  </div>
+</div>
+
+<div id="menu" class="overlay">
+  <div class="box">
+    <h1>KART YARIŞI</h1>
+    <input type="text" id="nameInput" maxlength="14" placeholder="Takma adın" autocomplete="off">
+    <button id="createBtn" class="primary wide">Oda kur</button>
+    <div class="join">
+      <input type="text" id="codeInput" maxlength="5" placeholder="ODA KODU" autocomplete="off">
+      <button id="joinBtn">Katıl</button>
+    </div>
+    <div class="sep"></div>
+    <button id="soloBtn" class="wide">Tek başına (botlarla antrenman)</button>
+    <div id="menuError" role="alert"></div>
+  </div>
+</div>
+
+<div id="lobby" class="overlay" hidden>
+  <div class="box">
+    <h1>ODA</h1>
+    <div id="roomCode"></div>
+    <button id="copyCode">Kodu kopyala</button>
+    <ul id="playerList"></ul>
+    <label><input type="checkbox" id="botsBox" checked> Boş yerlere bot koy</label>
+    <button id="startBtn" class="primary wide">Yarışı başlat</button>
+    <button id="leaveBtn" class="wide">Odadan çık</button>
+    <p id="lobbyStatus"></p>
+  </div>
+</div>
+
+<div id="gauge">
+  <div id="spdWrap"><div id="spd">0</div><div class="unit">km/sa</div></div>
+  <div id="barLbl"><span>TURBO</span><span id="barPct">0%</span></div>
+  <div id="bar"><div id="fill"></div><div id="mark"></div></div>
+</div>
+
+<div id="help">W/↑ gaz · S/↓ fren-geri · A D / ← → dönüş · Space drift · Shift turbo · R yeniden başlat (tek başına) · M ses · H panel · Esc menü</div>
+
+<script type="module" src="/main.js"></script>
+</body>
+</html>
