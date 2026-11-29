@@ -122,6 +122,11 @@
   #itemSlot b { display: block; font-size: 15px; }
   #itemSlot small { color: var(--muted); font-size: 11px; }
   .opt { display: block; margin-top: 8px; font-size: 13px; }
+  #draftRow { display: flex; align-items: center; gap: 8px; margin-top: 8px; font-size: 10px; letter-spacing: .08em; color: var(--muted); visibility: hidden; }
+  #draftRow.on { visibility: visible; }
+  #draftRow div { flex: 1; height: 6px; border-radius: 3px; background: rgba(255,255,255,.08); overflow: hidden; }
+  #draftRow i { display: block; height: 100%; width: 0; background: #cfe9ff; }
+  #draftRow.active i { background: #4ff2ff; }
   .vehicles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin: 8px 0; }
   .box button.vehicle { padding: 6px 7px; text-align: left; font-weight: 400; }
   .box button.vehicle[aria-pressed="true"] { border-color: var(--ready); background: rgba(255, 178, 31, .18); }
@@ -233,6 +238,7 @@
   <div id="spdWrap"><div id="spd">0</div><div class="unit">km/sa</div></div>
   <div id="barLbl"><span>TURBO · <span id="vehicleName"></span></span><span id="barPct">0%</span></div>
   <div id="bar"><div id="fill"></div><div id="mark"></div></div>
+  <div id="draftRow"><span>RÜZGAR</span><div><i id="draftFill"></i></div></div>
 </div>
 
 <div id="help">W/↑ gaz · S/↓ fren-geri · A D / ← → dönüş · Space drift · Shift turbo · E eşya · R yeniden başlat (tek başına) · M ses · H panel · Esc menü</div>

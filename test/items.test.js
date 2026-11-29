@@ -1,6 +1,6 @@
 // Eşya senaryoları ve botlu yarışlar (sunucusuz). Çalıştırma: npm run test:items
 import assert from 'node:assert/strict';
-import { createDefaultTrack, defaultTuning, createWorld, makeRoster, stepWorld, ITEMS, ITEM, NEUTRAL_INPUT } from '../shared/sim.js';
+import { createDefaultTrack, defaultTuning, createWorld, makeRoster, stepWorld, ITEMS, ITEM, MECH, NEUTRAL_INPUT } from '../shared/sim.js';
 import { rollItem } from '../shared/items.js';
 
 const track = createDefaultTrack(), cfg = defaultTuning(), dt = 1 / 60;
@@ -32,6 +32,7 @@ const use = (w, id, item) => { w.cars[id].kart.item = item; const e = run(w, dt,
 const hits = (e, car) => e.filter(x => x.type === 'itemHit' && x.car === car);
 const inside = k => Math.abs(track.query(k.x, k.z, k.trackIdx).d) <= track.wallDist;
 
+MECH.enabled = false;   // eşya senaryoları diğer mekaniklerden yalıtılır
 console.log('Kutular');
 {
   const w = setup([[100, 0], [130, 0]]);
@@ -148,7 +149,7 @@ console.log('Kara Delik');
   ok(w.cars[1].kart.pullX === 0 && w.items.hazards.length === 0, 'bitince çekim kalmıyor');
 }
 
-console.log('Eşyasız yarış değişmedi');
+console.log('Eşyasız ve mekaniksiz yarış değişmedi');
 {
   const expected = { 1: '147.2 145.5 126.8 125.9 123.4 122.2 122.5', 2: '145.0 145.1 125.8 124.6 123.4 121.5 120.7', 77: '145.6 144.5 126.8 125.1 125.9 119.3 119.7' };
   for (const [seed, times] of Object.entries(expected)) {
@@ -159,6 +160,7 @@ console.log('Eşyasız yarış değişmedi');
   ok(true, 'bot süreleri eskisiyle birebir aynı');
 }
 
+MECH.enabled = true;
 console.log('Eşyalı 8 araçlık bot yarışları');
 {
   const count = { itemGet: 0, itemUse: {}, itemHit: {}, itemTeleport: 0, lapRejected: 0 };

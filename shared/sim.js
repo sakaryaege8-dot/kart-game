@@ -66,7 +66,7 @@ function angDiff(a, b) { // a - b, (-π, π] aralığında
    ===================================================================== */
 // Pist: köşe noktaları [x, z, viraj yarıçapı]. Köşeler arası düz, köşeler verilen yarıçapta yay.
 // Yarıçap wallDist'ten büyük olmalı (iç duvar kendine girmesin).
-const TRACK_VERSION = 2;               // pist değişince artır → eski rekorlar karışmaz
+const TRACK_VERSION = 3;               // pist değişince artır → eski rekorlar karışmaz
 const TRACK_CORNERS = [
   [-155, -110, 35],                    // 0: start düzlüğüne giriş
   [ 120, -110, 20],                    // 1: uzun düzlük sonu — firkete (1. yarı)
@@ -177,6 +177,37 @@ function createTrack(pts, { roadHalf, wallDist }) {
   return { n, px, pz, tx, tz, nx, nz, roadHalf, wallDist, query };
 }
 
+// Sürüş mekanikleri (rüzgar koridoru, hız pedi, turboyla itme). enabled: false → hepsi kapalı.
+const MECH = {
+  enabled: true,
+  draft: {
+    minSpeedFrac: 0.6,       // koridorun dolması için azami hızın oranı
+    near: 3, far: 15,        // öndeki aracın arkasındaki mesafe aralığı
+    side: 2.6, angle: 0.35,  // hiza (yana) ve yön farkı sınırı
+    fill: 1.2, drain: 2.5,   // dolma süresi (sn); koridor dışında saniyede boşalma (sn)
+    duration: 1.5, power: 0.12,
+  },
+  pad: {
+    duration: 0.8, power: 0.3, halfLength: 3, halfWidth: 2.2,
+    // at: pist üzerindeki yer (0–1). risky: viraj içinde, yol kenarında
+    spots: [{ at: 0.07 }, { at: 0.30, risky: true }, { at: 0.50, risky: true }, { at: 0.70 }],
+    riskyLane: 6.3,
+  },
+  turboWeight: 1.8,          // büyük turbodayken çarpışma ağırlığı çarpanı
+};
+
+// hız pedlerini pist üzerine yerleştirir (pist verisinin parçası)
+function createPads(track) {
+  return MECH.pad.spots.map(({ at, risky }) => {
+    const i = Math.round(track.n * at);
+    // virajın iç tarafı: en yakın dönüşün yönüne bakılır (normal sürüş yönünün sağıdır)
+    let bend = 0;
+    for (let k = -20; k < 20; k += 5) bend += angDiff(Math.atan2(track.tx[i + k + 5], track.tz[i + k + 5]), Math.atan2(track.tx[i + k], track.tz[i + k]));
+    const lane = risky ? (bend > 0 ? -1 : 1) * MECH.pad.riskyLane : 0;
+    return { i, lane, risky: !!risky, x: track.px[i] + track.nx[i] * lane, z: track.pz[i] + track.nz[i] * lane, tx: track.tx[i], tz: track.tz[i] };
+  });
+}
+
 /* =====================================================================
    ARAÇLAR — tüm araç farkları yalnızca bu tabloda. Çarpanlar arabaya (= 1) göredir.
    tank: turbo deposu (turbo ne kadar sürer), weight: çarpışma ağırlığı,
@@ -220,6 +251,7 @@ function resetKart(s, track, slot) {
     speed: 0, slip: 0, trackIdx: i, offroad: false,
     drifting: false, driftDir: 0, driftTime: 0, driftHitWall: false, driftLatch: false,
     miniTimer: 0, bar: 0, bigActive: false, boostExtra: 0, filling: false,
+    draft: 0, draftTimer: 0, padTimer: 0,
     prevTurbo: false,
     // start: startResult = 'none' | 'armed' | 'cancelled' | 'normal' | 'blown'
     startClock: -START.readySec, startResult: 'none', stallTimer: 0, startBoostTimer: 0,
@@ -227,7 +259,7 @@ function resetKart(s, track, slot) {
   resetKartItems(s);
 }
 
-const EFFECT_TIMERS = ['stunTimer', 'slowTimer', 'zapTimer', 'zapWarn', 'shrinkTimer', 'hammerTimer', 'immuneTimer'];
+const EFFECT_TIMERS = ['padTimer', 'draftTimer', 'stunTimer', 'slowTimer', 'zapTimer', 'zapWarn', 'shrinkTimer', 'hammerTimer', 'immuneTimer'];
 
 function stepKart(s, inp, dt, track, baseCfg) {
   const cfg = vehicleCfg(baseCfg, s.vehicle);
@@ -332,11 +364,22 @@ function stepKart(s, inp, dt, track, baseCfg) {
   }
   if (s.miniTimer > 0) s.miniTimer = Math.max(0, s.miniTimer - dt);
   if (s.startBoostTimer > 0) s.startBoostTimer = Math.max(0, s.startBoostTimer - dt);
-  const boostTarget = Math.max(s.bigActive ? cfg.boostPower : 0, s.miniTimer > 0 ? F.miniPower : 0,
+  // hız pedi: üstünden ileri geçince (konum pist verisinden → istemci tahmini de aynı anda görür)
+  if (MECH.enabled && !stunned && s.speed > 0) {
+    for (const p of track.pads || []) {
+      const dx = s.x - p.x, dz = s.z - p.z;
+      if (Math.abs(dx * p.tx + dz * p.tz) > MECH.pad.halfLength || Math.abs(dx * p.tz - dz * p.tx) > MECH.pad.halfWidth) continue;
+      if (s.padTimer < MECH.pad.duration - 0.25) events.push({ type: 'pad' });
+      s.padTimer = MECH.pad.duration;
+    }
+  }
+  const forced = Math.max(s.bigActive ? cfg.boostPower : 0, s.miniTimer > 0 ? F.miniPower : 0,
     s.startBoostTimer > 0 ? START.boostPower : 0);
+  // ek hızlar toplanmaz, güçlü olan geçerli. Ped ve koridor gazı zorlamaz, freni engellemez.
+  const boostTarget = Math.max(forced, s.padTimer > 0 ? MECH.pad.power : 0, s.draftTimer > 0 ? MECH.draft.power : 0);
   if (boostTarget >= s.boostExtra) s.boostExtra = boostTarget;
   else s.boostExtra = Math.max(boostTarget, s.boostExtra - F.boostFade * dt); // yumuşak düşüş
-  const boosting = boostTarget > 0;
+  const boosting = forced > 0;
 
   // ---- hız ----
   const maxNow = cfg.maxSpeed * (s.offroad ? F.offroadSpeedFrac : 1) * (1 + s.boostExtra) * speedMul;
@@ -351,7 +394,8 @@ function stepKart(s, inp, dt, track, baseCfg) {
   } else if (gas) {
     if (s.speed < 0) s.speed = Math.min(0, s.speed + F.brake * dt);
     else if (s.speed < maxNow) {
-      const mul = (s.bigActive || s.startBoostTimer > 0) ? F.bigAccelMul : boosting ? F.miniAccelMul : 1;
+      const mul = (s.bigActive || s.startBoostTimer > 0 || s.padTimer > 0) ? F.bigAccelMul
+        : (boosting || s.draftTimer > 0) ? F.miniAccelMul : 1;
       s.speed = Math.min(maxNow, s.speed + F.accel * mul * accelMul * dt * (1 - 0.6 * s.speed / maxNow));
     }
   } else if (!stunned) {
@@ -566,6 +610,23 @@ function botInput(bot, kart, track, baseCfg, dt, others, portal) {
   // hedef nokta: ileride, kendi şeridinde (keskin virajda ortaya yaklaşır)
   const look = Math.round(7 + Math.abs(speed) * 0.32);
   let lane = bot.lane * clamp(1 - Math.abs(bendAhead(track, i, 0, 30)) * 0.8, 0.2, 1);
+  if (MECH.enabled) {
+    // rüzgar koridoru: biraz ilerideki aracın arkasına geç
+    if (others && kart.draftTimer <= 0) for (const o of others) {
+      if (o === kart) continue;
+      const dx = o.x - kart.x, dz = o.z - kart.z;
+      const ahead = dx * Math.sin(kart.heading) + dz * Math.cos(kart.heading);
+      if (ahead > 9 && ahead < MECH.draft.far && Math.abs(dx * Math.cos(kart.heading) - dz * Math.sin(kart.heading)) < 5) {
+        lane = clamp(track.query(o.x, o.z, o.trackIdx).d, -5, 5);
+        break;
+      }
+    }
+    // hız pedi: ilerideyse ona yönel (riskli olanlara yalnızca usta botlar)
+    for (const p of track.pads || []) {
+      const gap = (p.i - i + n) % n;
+      if (gap < 40 && (!p.risky || bot.skill >= 0.93)) { lane = p.lane; break; }
+    }
+  }
   // öndeki arabanın yanından geç
   if (others) for (const o of others) {
     if (o === kart) continue;
@@ -694,9 +755,34 @@ function resetWorld(world, track, seed) {
 }
 
 // çarpışma gövdesi: küçültülen araç hem daha küçük hem daha hafif
+// büyük turbodaki araç daha ağır sayılır (rakibi savurur)
 function bodyOf(k) {
   const v = vehicleOf(k.vehicle);
-  return k.shrinkTimer > 0 ? { radius: v.radius * EFFECT.shrinkRadius, weight: v.weight * EFFECT.shrinkWeight } : v;
+  const shrunk = k.shrinkTimer > 0, turbo = MECH.enabled && k.bigActive;
+  if (!shrunk && !turbo) return v;
+  return {
+    radius: v.radius * (shrunk ? EFFECT.shrinkRadius : 1),
+    weight: v.weight * (shrunk ? EFFECT.shrinkWeight : 1) * (turbo ? MECH.turboWeight : 1),
+  };
+}
+
+// rüzgar koridoru: öndeki aracın arkasında hizada kalınca dolar, dolunca kısa ek hız
+function stepDraft(world, dt, cfg, events) {
+  const D = MECH.draft;
+  for (const car of world.cars) {
+    const k = car.kart;
+    if (car.race.phase !== 'racing' || k.draftTimer > 0) { k.draft = 0; continue; }
+    const fx = Math.sin(k.heading), fz = Math.cos(k.heading);
+    const fast = k.speed > cfg.maxSpeed * vehicleOf(k.vehicle).speed * D.minSpeedFrac && k.stunTimer <= 0;
+    const behind = fast && world.cars.some(o => {
+      if (o === car || o.race.phase !== 'racing') return false;
+      const dx = o.kart.x - k.x, dz = o.kart.z - k.z, ahead = dx * fx + dz * fz;
+      return ahead > D.near && ahead < D.far && Math.abs(dx * fz - dz * fx) < D.side
+        && Math.abs(angDiff(o.kart.heading, k.heading)) < D.angle && o.kart.speed > 8;
+    });
+    k.draft = behind ? k.draft + dt : Math.max(0, k.draft - D.drain * dt);
+    if (k.draft >= D.fill) { k.draft = 0; k.draftTimer = D.duration; events.push({ type: 'draft', car: car.id }); }
+  }
 }
 
 // daire çarpışması: arabaları ayırır ve hız alışverişi yapar. Mini turboyu iptal etmez (yalnızca duvar eder).
@@ -755,6 +841,7 @@ function stepWorld(world, inputs, dt, track, cfg, tuningModified = false) {
   for (const h of collideKarts(active.map(c => c.kart), track)) {
     events.push({ type: 'bump', car: active[h.i].id, other: active[h.j].id, strength: h.strength });
   }
+  if (MECH.enabled) stepDraft(world, dt, cfg, events);
   if (world.items) {
     stepItems(world, used, dt, track, events, {
       vehicleOf, raceCheckpoints: RACE.checkpoints,
@@ -786,7 +873,11 @@ function standings(world, track) {
 }
 
 // varsayılan pist (sunucu ve istemci aynı pisti kurar)
-const createDefaultTrack = () => createTrack(roundedPath(TRACK_CORNERS, TRACK_START), { roadHalf: 9, wallDist: 14 });
+function createDefaultTrack() {
+  const track = createTrack(roundedPath(TRACK_CORNERS, TRACK_START), { roadHalf: 9, wallDist: 14 });
+  track.pads = createPads(track);
+  return track;
+}
 
 // ağda girdi tek bir sayı olarak taşınır
 const encodeInput = i => (i.throttle ? 1 : 0) | (i.brake ? 2 : 0) | (i.steer > 0 ? 4 : 0) | (i.steer < 0 ? 8 : 0) | (i.drift ? 16 : 0) | (i.turbo ? 32 : 0) | (i.use ? 64 : 0);
@@ -794,6 +885,7 @@ const decodeInput = b => ({ throttle: !!(b & 1), brake: !!(b & 2), steer: (b & 4
 
 export { ITEMS, ITEM, EFFECT } from './items.js';
 export {
+  MECH, createPads,
   VEHICLES, vehicleOf, cleanVehicle, vehicleCfg,
   encodeInput, decodeInput,
   TUNABLES, F, START, goTime, defaultTuning, TAU, clamp, lerp, angDiff,

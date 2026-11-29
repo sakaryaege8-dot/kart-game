@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { F, TAU, clamp, lerp, angDiff } from '/shared/sim.js';
+import { F, TAU, MECH, clamp, lerp, angDiff } from '/shared/sim.js';
 import { isStalled } from './audio.js';
 import { createItemsView } from './items-view.js';
 
@@ -81,6 +81,26 @@ bandMesh(-RH, -RH + 0.9, 0.06, curbCol);
   line.position.set(track.px[0], 0.07, track.pz[0]);
   line.receiveShadow = true;
   scene.add(line);
+}
+
+// hız pedleri: yerde akan oklu şeritler
+const padTexture = (() => {
+  const cv = document.createElement('canvas'); cv.width = 64; cv.height = 64;
+  const g = cv.getContext('2d');
+  g.fillStyle = '#0b4f63'; g.fillRect(0, 0, 64, 64);
+  g.strokeStyle = '#4ff2ff'; g.lineWidth = 10; g.lineJoin = 'miter';
+  g.beginPath(); g.moveTo(8, 44); g.lineTo(32, 18); g.lineTo(56, 44); g.stroke();
+  const tex = new THREE.CanvasTexture(cv);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.repeat.set(1, 2);
+  return tex;
+})();
+for (const p of track.pads || []) {
+  const pad = new THREE.Group();
+  pad.position.set(p.x, 0.09, p.z);
+  pad.rotation.y = Math.atan2(p.tx, p.tz);
+  const plane = new THREE.Mesh(new THREE.PlaneGeometry(MECH.pad.halfWidth * 2, MECH.pad.halfLength * 2), new THREE.MeshBasicMaterial({ map: padTexture }));
+  plane.rotation.set(-Math.PI / 2, 0, Math.PI); // oklar sürüş yönünü gösterir
+  pad.add(plane); scene.add(pad);
 }
 
 // duvarlar (instanced kutular)
@@ -294,6 +314,14 @@ function setCars(cars, meId) {
     const v = buildKart(car.color, car.id === meId ? 0xff5a3c : 0xf4f4f4, car.kart.vehicle);
     v.steerVis = 0; v.smokeAcc = 0; v.spin = 0; v.scale = 1; v.teleportSeq = car.kart.teleportSeq;
     v.prev = {}; snapshotCar(v, car.kart);
+    // rüzgar koridoru çizgileri
+    v.wind = new THREE.Group();
+    const windMaterial = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.55, depthWrite: false });
+    for (const [x, y] of [[1.7, 0.7], [-1.7, 0.7], [1.2, 1.9], [-1.2, 1.9], [0, 2.4]]) {
+      const line = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.06, 2.2), windMaterial);
+      line.position.set(x, y, 0); v.wind.add(line);
+    }
+    v.wind.visible = false; v.root.add(v.wind);
     scene.add(v.root);
     return [car.id, v];
   }));
@@ -334,6 +362,8 @@ function renderKart(v, kart, steer, alpha, dt, offset) {
   v.steerVis = lerp(v.steerVis, (kart.drifting ? kart.driftDir * 0.5 : steer * 0.4), 1 - Math.exp(-12 * dt));
   for (const p of v.steerPivots) p.rotation.y = v.steerVis;
 
+  v.wind.visible = kart.draftTimer > 0;
+  if (v.wind.visible) v.wind.children.forEach((line, i) => { line.position.z = 3 - ((performance.now() / 70 + i * 1.7) % 7); });
   const boostVis = clamp(kart.boostExtra / 0.45, 0, 1.5);
   for (const f of v.flames) {
     f.visible = kart.boostExtra > 0.005;
@@ -371,6 +401,7 @@ function render({ cars, me, alpha, dt, steer, maxSpeed, offset, items }) {
     if (isMe) mine = { pos, v };
   }
   updateSmoke(dt);
+  padTexture.offset.y = (padTexture.offset.y - dt * 2.5) % 1;
   itemsView.update(items, cars, views, dt);
   if (!mine) { renderer.render(scene, camera); return; }
 

@@ -2,7 +2,7 @@
 import {
   TUNABLES, F, START, goTime, defaultTuning, clamp, TRACK_VERSION, createDefaultTrack,
   RACE, BOTS, makeRoster, createWorld, resetWorld, stepWorld, standings, NEUTRAL_INPUT,
-  VEHICLES, cleanVehicle, vehicleCfg, ITEMS,
+  VEHICLES, cleanVehicle, vehicleCfg, ITEMS, MECH,
 } from '/shared/sim.js';
 import { createAudio, isStalled } from './audio.js';
 import { createRenderer } from './render.js';
@@ -426,6 +426,8 @@ function handleEvents(events) {
     }
     if (ev.type === 'itemTeleport') { flashText = 'ışınlandın!'; flashTimer = 1.2; }
     if (ev.type === 'mini') { flashText = 'mini turbo'; flashTimer = 0.6; }
+    if (ev.type === 'pad') { flashText = 'hız pedi'; flashTimer = 0.6; }
+    if (ev.type === 'draft') { flashText = 'rüzgar koridoru!'; flashTimer = 0.9; }
     if (ev.type === 'startBoost') { flashText = 'süper kalkış!'; flashTimer = 1.0; }
     if (ev.type === 'blowup') view.shake(0.35);
     if (ev.type === 'big') { flashText = ''; flashTimer = 0; }
@@ -476,6 +478,12 @@ function updateHud(dt) {
   }
   if (statusEl.dataset.html !== html) { statusEl.dataset.html = html; statusEl.innerHTML = html; }
 
+  // rüzgar koridoru dolumu
+  const draft = kart.draftTimer > 0 ? kart.draftTimer / MECH.draft.duration : kart.draft / MECH.draft.fill;
+  el('draftRow').classList.toggle('on', draft > 0.03);
+  el('draftRow').classList.toggle('active', kart.draftTimer > 0);
+  el('draftFill').style.width = Math.round(clamp(draft, 0, 1) * 100) + '%';
+
   // eşya yuvası
   const slot = el('itemSlot');
   slot.hidden = !session.world.items;
@@ -519,6 +527,8 @@ let mapView;
   const x0 = mapView.ox + track.px[0] * k, z0 = mapView.oz + track.pz[0] * k, h = track.roadHalf * k + 3;
   g.strokeStyle = '#ffb21f'; g.lineWidth = 5; g.beginPath();
   g.moveTo(x0 - track.nx[0] * h, z0 - track.nz[0] * h); g.lineTo(x0 + track.nx[0] * h, z0 + track.nz[0] * h); g.stroke();
+  g.fillStyle = '#4ff2ff'; // hız pedleri
+  for (const p of track.pads || []) { g.beginPath(); g.arc(mapView.ox + p.x * k, mapView.oz + p.z * k, 4.5, 0, Math.PI * 2); g.fill(); }
 }
 function drawMinimap() {
   mapCtx.clearRect(0, 0, mapCanvas.width, mapCanvas.height);

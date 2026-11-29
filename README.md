@@ -51,6 +51,16 @@ Geri sayımda "2" sırasında gaza basıp GO'ya kadar tutarsan süper kalkış, 
 
 Değerler `shared/sim.js` içindeki `VEHICLES` tablosunda.
 
+## Sürüş mekanikleri
+
+| Mekanik | Nasıl çalışır |
+|---|---|
+| Rüzgar koridoru | Hızlıyken öndeki aracın hemen arkasında 1,2 sn kal: 1,5 sn'lik küçük ek hız |
+| Hız pedi | Pistteki dört mavi şeridin üstünden geç; ikisi viraj içinde, daha riskli |
+| Turboyla itme | Büyük turbodayken çarptığın rakip daha çok savrulur |
+
+Değerler `shared/sim.js` içindeki `MECH` tablosunda.
+
 ## Eşyalar
 
 Pistteki kutulardan çıkar; aynı anda tek eşya taşınır. Gerideyken güçlü eşya ihtimali artar. Odada kapatılabilir; en iyi tur rekoru yalnızca eşyasız yarışlarda tutulur.

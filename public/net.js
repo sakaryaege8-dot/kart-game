@@ -9,7 +9,7 @@ const TARGET_MARGIN = 5;     // girdilerimiz sunucunun bu kadar tick önünde va
 const INTERP_TICKS = 6;      // diğer arabalar ~100 ms geriden gösterilir
 const SNAP_DISTANCE = 6;     // bundan büyük düzeltme yumuşatılmaz
 // bunlar kendi arabamız için tahminden gelir; sunucudaki kopyaları yok sayılır
-const PREDICTED_EVENTS = new Set(['mini', 'big', 'startBoost', 'blowup', 'go', 'driftStart', 'wall']);
+const PREDICTED_EVENTS = new Set(['pad', 'mini', 'big', 'startBoost', 'blowup', 'go', 'driftStart', 'wall']);
 
 export function createOnlineSession({ track, start, rtt, send, onCorrection }) {
   const cfg = defaultTuning();
