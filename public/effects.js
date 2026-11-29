@@ -129,6 +129,13 @@ export function createEffects(scene, camera) {
         });
       }
     },
+    // sıvıya düşüş: yukarı sıçrayan damlalar
+    splash(x, z, color) {
+      for (let k = 0; k < 26; k++) {
+        puffs.spawn({ x: x + rand(-1, 1), y: 0.4, z: z + rand(-1, 1), vx: rand(-5, 5), vy: rand(3, 10), vz: rand(-5, 5),
+          gravity: 18, drag: 1.2, life: rand(0.5, 1), from: rand(0.35, 0.8), to: 0.9, color });
+      }
+    },
     // ivx, ivz: topakların aracın peşinden sürüklenmesi için başlangıç hızı
     tireSmoke(x, z, scale, ivx, ivz) {
       puffs.spawn({ x: x + rand(-0.2, 0.2), y: 0.3, z: z + rand(-0.2, 0.2), vx: ivx + rand(-0.9, 0.9), vy: rand(0.5, 1.4), vz: ivz + rand(-0.9, 0.9),

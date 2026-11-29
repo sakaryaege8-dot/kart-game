@@ -1,20 +1,22 @@
 import * as THREE from 'three';
-import { F, TAU, MECH, clamp, lerp, angDiff } from '/shared/sim.js';
+import { F, TAU, MECH, JUMP, sectionAt, clamp, lerp, angDiff } from '/shared/sim.js';
 import { isStalled } from './audio.js';
 import { createItemsView } from './items-view.js';
-import { toon, createSky, HORIZON } from './toon.js';
+import { toon, createSky } from './toon.js';
+import { THEMES } from './themes.js';
+import { buildTraps, buildSections, buildGumballs } from './traps.js';
 import { createScenery } from './scenery.js';
 import { buildKart } from './vehicles.js';
 import { createEffects } from './effects.js';
 
-export function createRenderer(canvas, track) {
+export function createRenderer(canvas, initialTrack) {
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
 const scene = new THREE.Scene();
-scene.fog = new THREE.Fog(HORIZON, 200, 680);
+scene.fog = new THREE.Fog(0xffffff, 200, 680);
 const sky = createSky();
 scene.add(sky);
 
@@ -28,13 +30,10 @@ sun.shadow.normalBias = 0.03;
 Object.assign(sun.shadow.camera, { left: -25, right: 25, top: 25, bottom: -25, near: 1, far: 150 });
 scene.add(sun, sun.target);
 
-// zemin: biçilmiş çim şeritleri
+// zemin: iki tonlu kareler (rengi temadan)
+const groundCanvas = document.createElement('canvas'); groundCanvas.width = groundCanvas.height = 64;
 const grassTexture = (() => {
-  const cv = document.createElement('canvas'); cv.width = cv.height = 64;
-  const g = cv.getContext('2d');
-  g.fillStyle = '#6fd04a'; g.fillRect(0, 0, 64, 64);
-  g.fillStyle = '#63c442'; g.fillRect(0, 0, 32, 32); g.fillRect(32, 32, 32, 32);
-  const tex = new THREE.CanvasTexture(cv);
+  const tex = new THREE.CanvasTexture(groundCanvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.repeat.set(50, 50);
   tex.anisotropy = 4;
@@ -44,6 +43,17 @@ const ground = new THREE.Mesh(new THREE.PlaneGeometry(1200, 1200), toon(0xffffff
 ground.rotation.x = -Math.PI / 2;
 ground.receiveShadow = true;
 scene.add(ground);
+function paintTheme(theme) {
+  const g = groundCanvas.getContext('2d');
+  g.fillStyle = theme.ground[0]; g.fillRect(0, 0, 64, 64);
+  g.fillStyle = theme.ground[1]; g.fillRect(0, 0, 32, 32); g.fillRect(32, 32, 32, 32);
+  grassTexture.needsUpdate = true;
+  sky.userData.paint(theme.sky);
+  scene.fog.color.set(theme.sky.low);
+}
+
+// haritaya bağlı her şey (pist, duvarlar, çevre) bu grupta; harita değişince yeniden kurulur
+let track, RH, level, scenery, padTexture, rollGumballs;
 
 // pist bantları (merkez çizgisinden ofsetli şeritler)
 function bandMesh(o1, o2, y, colorAt) {
@@ -52,11 +62,12 @@ function bandMesh(o1, o2, y, colorAt) {
   const c = new THREE.Color();
   for (let i = 0; i < n; i++) {
     const j = (i + 1) % n;
-    const a = [px[i] + nx[i] * o1, pz[i] + nz[i] * o1];
-    const b = [px[i] + nx[i] * o2, pz[i] + nz[i] * o2];
-    const cc = [px[j] + nx[j] * o1, pz[j] + nz[j] * o1];
-    const d = [px[j] + nx[j] * o2, pz[j] + nz[j] * o2];
-    const verts = [a, b, cc, b, d, cc];
+    const at = (k, o) => {
+      const w = Math.sign(o) * Math.min(Math.abs(o), track.edge[k]);
+      return [px[k] + nx[k] * w, pz[k] + nz[k] * w];
+    };
+    const a = at(i, o1), b = at(i, o2), cc = at(j, o1), d = at(j, o2);
+    const verts = sectionAt(track, i) ? [a, a, a, a, a, a] : [a, b, cc, b, d, cc];
     colorAt(i, c);
     for (let v = 0; v < 6; v++) {
       const o = (i * 6 + v) * 3;
@@ -70,19 +81,24 @@ function bandMesh(o1, o2, y, colorAt) {
   g.computeVertexNormals();
   const m = new THREE.Mesh(g, toon(0xffffff, { vertexColors: true, side: THREE.DoubleSide }));
   m.receiveShadow = true;
-  scene.add(m);
+  level.add(m);
   return m;
 }
-const RH = track.roadHalf, WD = track.wallDist;
-const offroadCol = (i, c) => c.set((Math.floor(i / 6) % 2) ? 0xf2c463 : 0xeaba57); // kum şeridi
+
+function buildLevel() {
+const WD = track.wallDist;
+RH = track.roadHalf;
+const theme = THEMES[track.theme];
+paintTheme(theme);
+const offroadCol = (i, c) => c.set(theme.offroad[Math.floor(i / 6) % 2]); // yol kenarı şeridi
 bandMesh(RH, WD, 0.02, offroadCol);
 bandMesh(-WD, -RH, 0.02, offroadCol);
-bandMesh(-RH, RH, 0.04, (i, c) => c.set(0x59607a));
+bandMesh(-RH, RH, 0.04, (i, c) => c.set(theme.road));
 // kenar çizgileri ve kesik orta çizgi
 bandMesh(RH - 1.35, RH - 1.1, 0.05, (i, c) => c.set(0xffffff));
 bandMesh(-RH + 1.1, -RH + 1.35, 0.05, (i, c) => c.set(0xffffff));
-bandMesh(-0.14, 0.14, 0.05, (i, c) => c.set((i % 6) < 3 ? 0xdfe4f5 : 0x59607a));
-const curbCol = (i, c) => c.set((Math.floor(i / 3) % 2) ? 0xff3d4f : 0xffffff);
+bandMesh(-0.14, 0.14, 0.05, (i, c) => c.set((i % 6) < 3 ? theme.centerLine : theme.road));
+const curbCol = (i, c) => c.set(theme.curb[Math.floor(i / 3) % 2]);
 bandMesh(RH - 0.9, RH, 0.06, curbCol);
 bandMesh(-RH, -RH + 0.9, 0.06, curbCol);
 // başlangıç çizgisi (dama)
@@ -98,11 +114,11 @@ bandMesh(-RH, -RH + 0.9, 0.06, curbCol);
   line.rotation.z = Math.atan2(track.tx[0], track.tz[0]);
   line.position.set(track.px[0], 0.07, track.pz[0]);
   line.receiveShadow = true;
-  scene.add(line);
+  level.add(line);
 }
 
 // hız pedleri: yerde akan oklu şeritler
-const padTexture = (() => {
+padTexture = (() => {
   const cv = document.createElement('canvas'); cv.width = 64; cv.height = 64;
   const g = cv.getContext('2d');
   g.fillStyle = '#0b4f63'; g.fillRect(0, 0, 64, 64);
@@ -118,11 +134,11 @@ for (const p of track.pads || []) {
   pad.rotation.y = Math.atan2(p.tx, p.tz);
   const plane = new THREE.Mesh(new THREE.PlaneGeometry(MECH.pad.halfWidth * 2, MECH.pad.halfLength * 2), new THREE.MeshBasicMaterial({ map: padTexture }));
   plane.rotation.set(-Math.PI / 2, 0, Math.PI); // oklar sürüş yönünü gösterir
-  pad.add(plane); scene.add(pad);
+  pad.add(plane); level.add(pad);
 }
 
 // duvarlar (instanced kutular)
-function wallMesh(offset) {
+function wallMesh(side) {
   const n = track.n, { px, pz, nx, nz } = track;
   const H = 1.3, T = 0.6;
   const mesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), toon(0xffffff), n);
@@ -131,24 +147,48 @@ function wallMesh(offset) {
   const p = new THREE.Vector3(), sc = new THREE.Vector3(), c = new THREE.Color();
   for (let i = 0; i < n; i++) {
     const j = (i + 1) % n;
-    const ax = px[i] + nx[i] * offset, az = pz[i] + nz[i] * offset;
-    const bx = px[j] + nx[j] * offset, bz = pz[j] + nz[j] * offset;
+    const oi = side * (track.edge[i] + 0.3), oj = side * (track.edge[j] + 0.3);
+    const ax = px[i] + nx[i] * oi, az = pz[i] + nz[i] * oi;
+    const bx = px[j] + nx[j] * oj, bz = pz[j] + nz[j] * oj;
+    const gone = sectionAt(track, i) ? 0 : 1;      // bölümlerde duvar yok
     const len = Math.hypot(bx - ax, bz - az);
     q.setFromAxisAngle(up, Math.atan2(bx - ax, bz - az));
-    m4.compose(p.set((ax + bx) / 2, H / 2, (az + bz) / 2), q, sc.set(T, H, len + 0.08));
+    m4.compose(p.set((ax + bx) / 2, H / 2, (az + bz) / 2), q, sc.set(T, H, len + 0.08).multiplyScalar(gone));
     mesh.setMatrixAt(i, m4);
-    mesh.setColorAt(i, c.set((Math.floor(i / 5) % 2) ? 0x2f8cff : 0xffd02e));
-    m4.compose(p.set((ax + bx) / 2, H + 0.09, (az + bz) / 2), q, sc.set(T + 0.18, 0.18, len + 0.1));
+    mesh.setColorAt(i, c.set(theme.wall[Math.floor(i / 5) % 2]));
+    m4.compose(p.set((ax + bx) / 2, H + 0.09, (az + bz) / 2), q, sc.set(T + 0.18, 0.18, len + 0.1).multiplyScalar(gone));
     rail.setMatrixAt(i, m4);
   }
   mesh.castShadow = true; mesh.receiveShadow = true;
-  scene.add(mesh, rail);
+  level.add(mesh, rail);
 }
-wallMesh(WD + 0.3);
-wallMesh(-WD - 0.3);
+wallMesh(1);
+wallMesh(-1);
 
 // ağaçlar, tribünler, start kapısı, tepeler ve süsler
-const scenery = createScenery(scene, track);
+scenery = createScenery(level, track, theme);
+buildTraps(level, track);
+buildSections(level, track);
+rollGumballs = buildGumballs(level, track);
+}
+
+// eski haritanın geometri, malzeme ve dokularını bırakır (paylaşılan dış çizgi malzemesi hariç)
+function disposeLevel() {
+  scene.remove(level);
+  level.traverse(o => {
+    o.geometry?.dispose();
+    for (const m of [o.material].flat()) if (m && !m.userData.shared) { m.map?.dispose(); m.dispose(); }
+    if (o.isInstancedMesh) o.dispose();
+  });
+}
+function setTrack(next) {
+  if (next === track) return;
+  if (level) disposeLevel();
+  track = next;
+  level = new THREE.Group(); scene.add(level);
+  buildLevel();
+}
+setTrack(initialTrack);
 
 /* ===================== efektler ===================== */
 const effects = createEffects(scene, camera);
@@ -171,7 +211,7 @@ function disposeView(v) {
   scene.remove(v.root);
   v.root.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.material && !o.material.userData.shared) o.material.dispose(); });
 }
-function snapshotCar(v, k) { const p = v.prev; p.x = k.x; p.z = k.z; p.heading = k.heading; p.moveDir = k.moveDir; }
+function snapshotCar(v, k) { const p = v.prev; p.x = k.x; p.y = k.y; p.z = k.z; p.heading = k.heading; p.moveDir = k.moveDir; }
 
 // yeni yarış: araba modellerini listeye göre yeniden kurar, duman ve kamerayı sıfırlar
 function setCars(cars, meId) {
@@ -206,7 +246,8 @@ function renderKart(v, kart, steer, alpha, dt, offset) {
   const x = lerp(prev.x, kart.x, alpha) + (offset ? offset.x : 0), z = lerp(prev.z, kart.z, alpha) + (offset ? offset.z : 0);
   const heading = prev.heading + angDiff(kart.heading, prev.heading) * alpha + (offset ? offset.heading : 0);
 
-  v.root.position.set(x, 0, z);
+  const y = lerp(prev.y, kart.y, alpha);
+  v.root.position.set(x, y, z);
   v.root.rotation.y = heading;
   // küçültme ve kontrol kaybı (kendi etrafında dönme) yalnızca görseldir
   v.scale = lerp(v.scale, kart.shrinkTimer > 0 ? 0.55 : 1, 1 - Math.exp(-10 * dt));
@@ -231,7 +272,10 @@ function renderKart(v, kart, steer, alpha, dt, offset) {
   const step = Math.min(dt, 1 / 30);
   v.pitchVel += ((clamp(-v.accel * 0.0025, -0.07, 0.07) - v.pitch) * 140 - v.pitchVel * 13) * step;
   v.pitch += v.pitchVel * step;
-  v.body.rotation.x = v.pitch * (spec.lean ? 0.5 : 1);
+  // havada burun önce kalkar, inerken öne eğilir; düşerken devrilir
+  const air = kart.jumpTime > 0 ? -0.22 * Math.cos(Math.PI * kart.jumpTime / JUMP.time)
+    : kart.fallTimer > 0 ? (JUMP.fallTime - kart.fallTimer) * 1.1 : 0;
+  v.body.rotation.x = v.pitch * (spec.lean ? 0.5 : 1) + air;
   const rumble = Math.sin(performance.now() / 38 + v.root.id) * 0.012 * clamp(Math.abs(kart.speed) / 25, 0, 1);
   v.body.position.set(sputter ? (Math.random() - 0.5) * 0.06 : 0, rumble + (sputter ? Math.random() * 0.04 : 0), 0);
   if (sputter) {
@@ -262,13 +306,14 @@ function renderKart(v, kart, steer, alpha, dt, offset) {
   else if (kart.driftTime >= F.miniMinTime) v.sparkMat.color.set(0x4fb6ff);
   else v.sparkMat.color.set(0xffe08a);
   emitDriving(v, kart, x, z, dt, showSparks, boosting);
-  return { x, z, heading };
+  return { x, y, z, heading };
 }
 
 // lastik izi, duman, toz, kıvılcım ve turbo korları
 const emberPos = new THREE.Vector3();
 function emitDriving(v, kart, x, z, dt, drifting, boosting) {
   const spec = v.spec, yaw = v.root.rotation.y, sin = Math.sin(yaw), cos = Math.cos(yaw), s = v.scale;
+  if (kart.jumpTime > 0 || kart.fallTimer > 0) { v.trail = []; if (!boosting) return; }
   const speed = Math.abs(kart.speed);
   const skidding = drifting || (kart.stunTimer > 0 && speed > 4);
   const offroad = speed > 6 && Math.abs(track.query(x, z).d) > RH;
@@ -323,11 +368,14 @@ function render({ cars, me, alpha, dt, steer, maxSpeed, offset, items }) {
   }
   sky.position.set(camera.position.x, 0, camera.position.z);
   scenery.update(dt);
+  // sakızlar çarpışmayla aynı saati kullanır (kendi arabanın tahmin edilen saati, kareler arası yumuşatılmış)
+  if (me) rollGumballs(me.kart.startClock - (1 - alpha) / 60);
   padTexture.offset.y = (padTexture.offset.y - dt * 2.5) % 1;
   itemsView.update(items, cars, views, dt);
   if (!mine) { effects.update(dt, 0); renderer.render(scene, camera); return; }
 
   const kart = me.kart, { x, z, heading } = mine.pos, prev = mine.v.prev;
+  const lift = Math.max(0, mine.pos.y);            // kamera zıplamayı yumuşakça izler, düşerken aşağı inmez
   const moveDir = prev.moveDir + angDiff(kart.moveDir, prev.moveDir) * alpha + (offset ? offset.heading : 0);
 
   // kamera: hareket yönünü izler, drift'te araba yandan biraz görünsün
@@ -337,12 +385,12 @@ function render({ cars, me, alpha, dt, steer, maxSpeed, offset, items }) {
   cam.yaw += angDiff(targetYaw, cam.yaw) * (1 - Math.exp(-5 * dt));
   const speedN = clamp(Math.abs(kart.speed) / maxSpeed, 0, 1.6);
   const dist = mine.v.spec.camDist + speedN * 1.2, height = mine.v.spec.camHeight;
-  tmpV.set(x - Math.sin(cam.yaw) * dist, height, z - Math.cos(cam.yaw) * dist);
+  tmpV.set(x - Math.sin(cam.yaw) * dist, height + lift * 0.6, z - Math.cos(cam.yaw) * dist);
   if (!cam.inited) { camera.position.copy(tmpV); cam.inited = true; }
   camera.position.lerp(tmpV, 1 - Math.exp(-12 * dt));
   cam.shake = Math.max(0, cam.shake - dt * 2);
   if (cam.shake > 0) camera.position.add(tmpV.set((Math.random() - 0.5) * cam.shake, (Math.random() - 0.5) * cam.shake, 0));
-  lookV.set(x + Math.sin(cam.yaw) * 4, mine.v.spec.lookY, z + Math.cos(cam.yaw) * 4);
+  lookV.set(x + Math.sin(cam.yaw) * 4, mine.v.spec.lookY + lift * 0.7, z + Math.cos(cam.yaw) * 4);
   camera.lookAt(lookV);
   const fov = 68 + speedN * 6 + kart.boostExtra * 18;
   if (Math.abs(camera.fov - fov) > 0.05) { camera.fov = lerp(camera.fov, fov, 1 - Math.exp(-6 * dt)); camera.updateProjectionMatrix(); }
@@ -365,13 +413,19 @@ addEventListener('resize', resize);
 resize();
 
 return {
-  setCars, snapshot, render,
+  setTrack, setCars, snapshot, render,
   // ağ düzeltmesi: önceki kare konumunu da aynı miktarda kaydır
   shiftPrevious(carId, dx, dz, dh, dm) {
     const v = views.get(carId);
     if (v) { v.prev.x += dx; v.prev.z += dz; v.prev.heading += dh; v.prev.moveDir += dm; }
   },
   itemEvent(ev) { itemsView.onEvent(ev, views); },
+  splash(carId) {
+    const v = views.get(carId);
+    if (!v) return;
+    const { x, z } = v.root.position, q = track.query(x, z);
+    effects.splash(x, z, sectionAt(track, q.idx)?.type === 'bridge' ? 0xff6f9f : 0x7a431f);
+  },
   smokeBurst(carId, count) { const v = views.get(carId); if (v) spawnSmoke(v, count, true); },
   shake(amount) { cam.shake = Math.max(cam.shake, amount); },
 };

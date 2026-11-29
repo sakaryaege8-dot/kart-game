@@ -1,0 +1,21 @@
+// Harita temalarının renkleri. Yalnızca görünüm.
+export const THEMES = {
+  meadow: {
+    banner: 'KART YARIŞI',
+    sky: { top: 0x2f7fe8, mid: 0x6fc3ff, low: 0xcdeeff, cloud: 0xffffff },
+    ground: ['#6fd04a', '#63c442'],
+    offroad: [0xeaba57, 0xf2c463], road: 0x59607a, centerLine: 0xdfe4f5, curb: [0xffffff, 0xff3d4f], wall: [0xffd02e, 0x2f8cff],
+    gate: 0x2f8cff, roofs: [0xff4d5e, 0x2f8cff, 0xffd23f], steps: [0xc3cee8, 0xdbe4f7],
+    flowers: [0xffffff, 0xfff06a, 0xff8fb6, 0xd7a8ff],
+    hills: [0x5cc24a, 0x48ad57, 0x74cf52], peak: 0x7f95d6, cap: 0xffffff,
+  },
+  candy: {
+    banner: 'ŞEKER DİYARI',
+    sky: { top: 0x9a6bff, mid: 0xff9fd6, low: 0xffe3ef, cloud: 0xffd4ee },
+    ground: ['#ffa8cf', '#ff9bc6'],                      // pembe krema
+    offroad: [0xffe9bd, 0xffdf9f], road: 0x8a5266, centerLine: 0xfff1d6, curb: [0xffffff, 0x35d6b5], wall: [0xff4f8b, 0xfff4fa],
+    gate: 0xff4f8b, roofs: [0xff4f8b, 0x35d6b5, 0xb57bff], steps: [0xe0a566, 0xf0bd7d],   // bisküvi tribün
+    flowers: [0xffffff, 0xff2f6d, 0x35d6b5, 0xfff06a, 0x7a5cff],
+    hills: [0xff86bd, 0x8fe8cf, 0xfff0c9], peak: 0xd99a55, cap: 0xff9fc9,
+  },
+};

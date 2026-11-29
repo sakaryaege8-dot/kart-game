@@ -127,6 +127,9 @@
   #draftRow div { flex: 1; height: 6px; border-radius: 3px; background: rgba(255,255,255,.08); overflow: hidden; }
   #draftRow i { display: block; height: 100%; width: 0; background: #cfe9ff; }
   #draftRow.active i { background: #4ff2ff; }
+  .maps { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; margin: 0 0 8px; }
+  .box button.map { padding: 6px; font-size: 13px; }
+  .box button.map[aria-pressed="true"] { border-color: var(--ready); background: rgba(255, 178, 31, .18); opacity: 1; }
   .vehicles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin: 8px 0; }
   .box button.vehicle { padding: 6px 7px; text-align: left; font-weight: 400; }
   .box button.vehicle[aria-pressed="true"] { border-color: var(--ready); background: rgba(255, 178, 31, .18); }
@@ -205,6 +208,7 @@
     <h1>KART YARIŞI</h1>
     <input type="text" id="nameInput" maxlength="14" placeholder="Takma adın" autocomplete="off">
     <div class="vehicles" role="group" aria-label="Araç seçimi"></div>
+    <div class="maps" role="group" aria-label="Harita seçimi"></div>
     <button id="createBtn" class="primary wide">Oda kur</button>
     <div class="join">
       <input type="text" id="codeInput" maxlength="5" placeholder="ODA KODU" autocomplete="off">
@@ -224,6 +228,7 @@
     <button id="copyCode">Kodu kopyala</button>
     <ul id="playerList"></ul>
     <div class="vehicles" role="group" aria-label="Araç seçimi"></div>
+    <div class="maps" role="group" aria-label="Harita seçimi"></div>
     <label><input type="checkbox" id="botsBox" checked> Boş yerlere bot koy</label>
     <label class="opt"><input type="checkbox" id="itemsBox" checked> Eşyalar açık</label>
     <button id="startBtn" class="primary wide">Yarışı başlat</button>

@@ -3,12 +3,14 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { toon, bake, outlineMaterial } from './toon.js';
+import { plantCandy } from './candy.js';
 
 const TAU = Math.PI * 2;
 const DARK = 0x2b3050, WHITE = 0xffffff, RED = 0xff4d5e, YELLOW = 0xffd23f, BLUE = 0x2f8cff, WOOD = 0xa8693a;
 const FESTIVE = [RED, YELLOW, BLUE, 0x3fe0a0, 0xb57bff, 0xff8a1f];
 
-export function createScenery(scene, track) {
+export function createScenery(scene, track, theme) {
+  const candy = track.theme === 'candy';
   let seed = 7;
   const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
   const pick = list => list[Math.floor(rnd() * list.length)];
@@ -68,7 +70,7 @@ export function createScenery(scene, track) {
       for (let y = 1.8; y < 7; y += 2) solid.push(cylinder(0.76, 0.78, 0.8, s * half, y, 0, RED, 14));
       solid.push(part(new THREE.SphereGeometry(0.95, 14, 10), YELLOW, s * half, 9.2, 0));
     }
-    solid.push(box(half * 2, 2.4, 0.7, 0, 7.6, 0, BLUE, 0.3));
+    solid.push(box(half * 2, 2.4, 0.7, 0, 7.6, 0, theme.gate, 0.3));
     for (let i = 0; i < 11; i++) solid.push(part(new THREE.SphereGeometry(0.32, 10, 8), i % 2 ? WHITE : YELLOW, (i - 5) * 2.4, 6.2, 0));
     gate.add(bake(solid, 0.09));
     const cv = document.createElement('canvas'); cv.width = 1024; cv.height = 80;
@@ -77,8 +79,8 @@ export function createScenery(scene, track) {
       g.fillStyle = (i + j) % 2 ? '#1b1f3a' : '#ffffff'; g.fillRect(x0 + i * 20, j * 20, 20, 20);
     }
     g.font = '900 60px system-ui, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.lineJoin = 'round';
-    g.lineWidth = 12; g.strokeStyle = '#1b1f3a'; g.strokeText('KART YARIŞI', 512, 43);
-    g.fillStyle = '#ffd23f'; g.fillText('KART YARIŞI', 512, 43);
+    g.lineWidth = 12; g.strokeStyle = '#1b1f3a'; g.strokeText(theme.banner, 512, 43);
+    g.fillStyle = '#ffd23f'; g.fillText(theme.banner, 512, 43);
     const texture = new THREE.CanvasTexture(cv); texture.colorSpace = THREE.SRGBColorSpace; texture.anisotropy = 4;
     const sign = new THREE.MeshBasicMaterial({ map: texture, transparent: true });
     for (const side of [1, -1]) { // iki yüzden de okunur
@@ -115,9 +117,9 @@ export function createScenery(scene, track) {
       const parts = [];
       for (let row = 0; row < ROWS; row++) {
         const h = 0.9 + row * 0.9, z = (ROWS / 2 - row - 0.5) * 1.6;
-        parts.push(box(LENGTH, h, 1.6, 0, h / 2, z, row % 2 ? 0xdbe4f7 : 0xc3cee8, 0.12));
+        parts.push(box(LENGTH, h, 1.6, 0, h / 2, z, theme.steps[row % 2], 0.12));
       }
-      const roofColor = pick([RED, BLUE, YELLOW]);
+      const roofColor = pick(theme.roofs);
       for (const x of [-LENGTH / 2 - 0.2, LENGTH / 2 + 0.2]) {
         parts.push(box(0.5, 6.2, 0.5, x, 3.1, -ROWS * 0.8 - 0.2, DARK), box(0.35, 4.2, 6.6, x, 2.1, -0.1, roofColor));
       }
@@ -243,6 +245,9 @@ export function createScenery(scene, track) {
       return list;
     };
     const tall = () => ({ tall: 0.85 + rnd() * 0.4 });
+    if (candy) {
+      plantCandy({ part, cylinder, scatter, places, tall });
+    } else {
     for (const leaf of [0x2fae55, 0x7fd038]) {
       scatter([cylinder(0.4, 0.55, 2.8, 0, 1.4, 0, WOOD, 8),
         part(new THREE.IcosahedronGeometry(2.3, 1), leaf, 0, 4.2, 0), part(new THREE.IcosahedronGeometry(1.5, 1), leaf, 1.2, 5.5, 0.4)],
@@ -255,12 +260,13 @@ export function createScenery(scene, track) {
       places(90, 2.5, 45, [0.6, 1.2]), { thickness: 0.07, shadow: false });
     scatter([part(new THREE.DodecahedronGeometry(1, 0).scale(1.2, 0.75, 1), 0xa9b2cc, 0, 0.5, 0), part(new THREE.DodecahedronGeometry(0.55, 0), 0x8f99b8, 1.2, 0.3, 0.3)],
       places(35, 3, 60, [0.5, 1.6]), { thickness: 0.06 });
-    // çiçek öbekleri
+    }
+    // çiçek öbekleri (şeker diyarında renkli şeker serpintisi)
     const flower = new THREE.InstancedMesh(new THREE.OctahedronGeometry(0.22), new THREE.MeshBasicMaterial({ color: 0xffffff }), 600);
     const color = new THREE.Color();
     let k = 0;
     for (const patch of places(60, 1.8, 25, [1, 1])) {
-      const tint = pick([0xffffff, 0xfff06a, 0xff8fb6, 0xd7a8ff]);
+      const tint = pick(theme.flowers);
       for (let f = 0; f < 10; f++) {
         const x = patch.x + (rnd() - 0.5) * 3.5, z = patch.z + (rnd() - 0.5) * 3.5;
         if (clearance(x, z) < 0.8) continue;
@@ -274,8 +280,9 @@ export function createScenery(scene, track) {
   /* ---- ufuktaki tepeler ve karlı dağlar ---- */
   {
     const hill = new THREE.SphereGeometry(1, 24, 12, 0, TAU, 0, Math.PI / 2);
-    const greens = [toon(0x5cc24a), toon(0x48ad57), toon(0x74cf52)];
-    const rock = toon(0x7f95d6), snow = toon(0xffffff);
+    const greens = theme.hills.map(color => toon(color));
+    const rock = toon(theme.peak), snow = toon(theme.cap);
+    const cherry = new THREE.SphereGeometry(0.09, 14, 10).translate(0, 1.04, 0), cherryColor = toon(0xe5243b);
     const peak = new THREE.ConeGeometry(1, 1, 9).translate(0, 0.5, 0), cap = new THREE.ConeGeometry(0.34, 0.34, 9).translate(0, 0.835, 0);
     const HILLS = 22;
     for (let i = 0; i < HILLS; i++) {
@@ -290,6 +297,7 @@ export function createScenery(scene, track) {
       const a = (i + rnd() * 0.5) / PEAKS * TAU, d = reach + 210 + rnd() * 60, r = 55 + rnd() * 45, h = 55 + rnd() * 55;
       const mountain = new THREE.Group();
       mountain.add(new THREE.Mesh(peak, rock), new THREE.Mesh(cap, snow));
+      if (candy) mountain.add(new THREE.Mesh(cherry, cherryColor)); // dondurma dağı
       mountain.position.set(cx + Math.sin(a) * d, -2, cz + Math.cos(a) * d);
       mountain.scale.set(r, h, r);
       scene.add(mountain);

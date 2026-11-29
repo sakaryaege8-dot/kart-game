@@ -61,9 +61,10 @@ export function bake(meshes, thickness = 0.045) {
 // geçişli gökyüzü ve tombul bulutlar; kamerayla birlikte taşınır
 export function createSky() {
   const sky = new THREE.Group();
+  const palette = { top: new THREE.Color(), mid: new THREE.Color(), low: new THREE.Color() };
   const dome = new THREE.Mesh(new THREE.SphereGeometry(900, 24, 16), new THREE.ShaderMaterial({
     side: THREE.BackSide, depthWrite: false, fog: false,
-    uniforms: { top: { value: new THREE.Color(0x2f7fe8) }, mid: { value: new THREE.Color(0x6fc3ff) }, low: { value: new THREE.Color(HORIZON) } },
+    uniforms: { top: { value: palette.top }, mid: { value: palette.mid }, low: { value: palette.low } },
     vertexShader: `varying float h;
       void main() { h = normalize(position).y; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
     fragmentShader: `uniform vec3 top, mid, low; varying float h;
@@ -102,5 +103,9 @@ export function createSky() {
     }
     sky.add(cloud);
   }
+  // harita temasına göre gök ve bulut renkleri
+  sky.userData.paint = ({ top, mid, low, cloud }) => {
+    palette.top.set(top); palette.mid.set(mid); palette.low.set(low); puffM.color.set(cloud);
+  };
   return sky;
 }

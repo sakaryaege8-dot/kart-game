@@ -1,6 +1,6 @@
 // Arayüz, klavye, HUD, harita ve oyun döngüsü
 import {
-  TUNABLES, F, START, goTime, defaultTuning, clamp, TRACK_VERSION, createDefaultTrack,
+  TUNABLES, F, START, goTime, defaultTuning, clamp, MAPS, cleanMap, createMapTrack,
   RACE, BOTS, makeRoster, createWorld, resetWorld, stepWorld, standings, NEUTRAL_INPUT,
   VEHICLES, cleanVehicle, vehicleCfg, ITEMS, MECH,
 } from '/shared/sim.js';
@@ -18,9 +18,24 @@ const hex = color => '#' + color.toString(16).padStart(6, '0');
 const esc = text => String(text).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 function setText(node, text) { if (node.textContent !== text) node.textContent = text; }
 
-const track = createDefaultTrack();
+const tracks = new Map();
+function trackFor(id) {
+  if (!tracks.has(id)) tracks.set(id, createMapTrack(id));
+  return tracks.get(id);
+}
+let myMap = cleanMap(store.get('kartProto.map'));   // menüde seçilen harita
+let track = trackFor(myMap);                        // şu an ekranda olan harita
 const audio = createAudio();
 const view = createRenderer(el('c'), track);
+// görünümü ve küçük haritayı verilen haritaya geçirir (ardından yeni oturum kurulmalı)
+function useMap(id) {
+  const next = trackFor(cleanMap(id));
+  if (next === track) return false;
+  track = next;
+  view.setTrack(track);
+  drawMapBase();
+  return true;
+}
 
 /* ===================== ayarlar (yalnızca tek başına modda kullanılır) ===================== */
 const STORAGE_KEY = 'kartProto.tuning.v1';
@@ -134,6 +149,8 @@ function setMenuError(text) { el('menuError').textContent = text || ''; }
 function goMenu(message) {
   if (socket && room) socket.emit('leave');
   room = null;
+  useMap(myMap);
+  showMap(myMap);
   useSession(createSoloSession(false));
   setPanelMode(false);
   showScreen('menu');
@@ -173,11 +190,37 @@ function startSolo() {
   audio.unlock();
   if (socket && room) socket.emit('leave');
   room = null;
+  useMap(myMap);
   setPanelMode(false);
   useSession(createSoloSession(true));
   showScreen('game');
 }
 function restartSolo() { session.restart(); useSession(session); }
+
+/* ===================== harita seçimi ===================== */
+// menüde herkes kendi haritasını, lobide yalnızca oda sahibi seçer
+function showMap(id, locked = false) {
+  for (const box of document.querySelectorAll('.maps')) {
+    for (const b of box.children) {
+      b.setAttribute('aria-pressed', String(b.dataset.map === id));
+      b.disabled = locked && !!box.closest('#lobby');
+    }
+  }
+}
+function pickMap(id, inLobby) {
+  myMap = cleanMap(id);
+  store.set('kartProto.map', myMap);
+  if (inLobby) { socket.emit('setMap', myMap); return; } // görünüm sunucu onaylayınca değişir
+  showMap(myMap);
+  if (useMap(myMap)) useSession(createSoloSession(false));
+}
+for (const box of document.querySelectorAll('.maps')) {
+  box.innerHTML = Object.entries(MAPS).map(([id, m]) => `<button type="button" class="map" data-map="${id}">${m.name}</button>`).join('');
+  box.addEventListener('click', e => {
+    const button = e.target.closest('.map');
+    if (button) { button.blur(); pickMap(button.dataset.map, !!box.closest('#lobby')); }
+  });
+}
 
 /* ===================== online ===================== */
 let socket = null, room = null, rtt = 0.05;
@@ -193,6 +236,7 @@ async function connect() {
     socket.on('notice', text => { if (screen === 'lobby') setText(el('lobbyStatus'), String(text)); else setText(el('again'), String(text)); });
     socket.on('raceStart', start => {
       setPanelMode(true);
+      useMap(start.map);
       useSession(createOnlineSession({
         track, start, rtt,
         send: msg => socket.emit('input', msg),
@@ -230,7 +274,7 @@ async function enterRoom(event, data) {
   store.set('kartProto.name', nameInput.value.trim());
   try { await connect(); }
   catch (e) { setMenuError('Sunucuya bağlanılamadı. Sunucu uyanıyor olabilir; yaklaşık 1 dakika sonra tekrar dene.'); return; }
-  socket.timeout(5000).emit(event, { ...data, vehicle: myVehicle }, (err, reply) => {
+  socket.timeout(5000).emit(event, { ...data, vehicle: myVehicle, map: myMap }, (err, reply) => {
     if (err) setMenuError('Sunucu yanıt vermedi.');
     else if (!reply.ok) setMenuError(reply.error);
   });
@@ -249,12 +293,16 @@ function onRoom(next) {
   el('itemsBox').disabled = !host || room.state === 'racing';
   el('startBtn').hidden = !host;
   el('startBtn').disabled = room.state === 'racing';
+  showMap(room.map, !host || room.state === 'racing');
   setText(el('lobbyStatus'), room.state === 'racing' ? 'Yarış sürüyor — bir sonrakinde sen de varsın.'
     : host ? `${room.players.length}/8 oyuncu. Hazır olunca başlat.` : `${room.players.length}/8 oyuncu. Oda sahibi bekleniyor.`);
 
   const inRace = session.online && screen === 'game';
-  if (!inRace) { if (screen !== 'lobby') showScreen('lobby'); }
-  else if (room.state === 'lobby') { useSession(createSoloSession(false)); showScreen('lobby'); }
+  if (!inRace) {
+    if (useMap(room.map)) useSession(createSoloSession(false)); // lobinin arkasında seçili harita görünür
+    if (screen !== 'lobby') showScreen('lobby');
+  }
+  else if (room.state === 'lobby') { useMap(room.map); useSession(createSoloSession(false)); showScreen('lobby'); }
   else if (previous?.state !== room.state || previous?.hostId !== room.hostId) updateResultButtons();
 }
 
@@ -334,8 +382,8 @@ volInput.addEventListener('change', () => volInput.blur());
 showVolume();
 
 /* ===================== süreler, rekor, sonuç ekranı ===================== */
-// en iyi tur her araç için ayrı; araba eski anahtarı kullanır (mevcut rekor korunur)
-const recordKey = type => 'kartProto.bestLap.track' + TRACK_VERSION + (type === 'car' ? '' : '.' + type);
+// en iyi tur her harita ve araç için ayrı; araba eski anahtarı kullanır (mevcut rekor korunur)
+const recordKey = type => 'kartProto.bestLap.' + MAPS[track.id].record + (type === 'car' ? '' : '.' + type);
 function loadRecord(type) { const v = parseFloat(store.get(recordKey(type))); return Number.isFinite(v) && v > 0 ? v : null; }
 let record = null;
 let newRecordThisRace = false;
@@ -412,6 +460,7 @@ function handleEvents(events) {
     const mine = ev.car === session.me.id || ev.other === session.me.id
       || (ev.type === 'itemBoom' && Math.hypot(ev.x - me.x, ev.z - me.z) < 35);
     if (ev.type === 'blowup') view.smokeBurst(ev.car, mine ? 18 : 10);
+    if (ev.type === 'fall') view.splash(ev.car);
     if (ev.type.startsWith('item')) {
       view.itemEvent(ev);
       if (ev.type === 'itemHit') view.smokeBurst(ev.car, 6);
@@ -427,6 +476,9 @@ function handleEvents(events) {
     if (ev.type === 'itemTeleport') { flashText = 'ışınlandın!'; flashTimer = 1.2; }
     if (ev.type === 'mini') { flashText = 'mini turbo'; flashTimer = 0.6; }
     if (ev.type === 'pad') { flashText = 'hız pedi'; flashTimer = 0.6; }
+    if (ev.type === 'gumball' && ev.car === session.me.id) { flashText = 'sakız çarptı!'; flashTimer = 1.1; view.shake(0.55); }
+    if (ev.type === 'fall' && ev.car === session.me.id) { flashText = 'düştün!<small>bölümün başından devam</small>'; flashTimer = 2; }
+    if (ev.type === 'caramel' && ev.car === session.me.id) { flashText = 'yapışkan karamel!'; flashTimer = 0.9; }
     if (ev.type === 'draft') { flashText = 'rüzgar koridoru!'; flashTimer = 0.9; }
     if (ev.type === 'startBoost') { flashText = 'süper kalkış!'; flashTimer = 1.0; }
     if (ev.type === 'blowup') view.shake(0.35);
@@ -509,7 +561,7 @@ const mapCanvas = el('map'), mapCtx = mapCanvas.getContext('2d');
 const mapBase = document.createElement('canvas');
 mapBase.width = mapCanvas.width; mapBase.height = mapCanvas.height;
 let mapView;
-{
+function drawMapBase() {
   let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
   for (let i = 0; i < track.n; i++) {
     minX = Math.min(minX, track.px[i]); maxX = Math.max(maxX, track.px[i]);
@@ -519,6 +571,7 @@ let mapView;
   const k = Math.min(mapBase.width / (maxX - minX + pad * 2), mapBase.height / (maxZ - minZ + pad * 2));
   mapView = { k, ox: mapBase.width / 2 - (minX + maxX) / 2 * k, oz: mapBase.height / 2 - (minZ + maxZ) / 2 * k };
   const g = mapBase.getContext('2d');
+  g.clearRect(0, 0, mapBase.width, mapBase.height);
   g.beginPath();
   for (let i = 0; i < track.n; i++) g[i ? 'lineTo' : 'moveTo'](mapView.ox + track.px[i] * k, mapView.oz + track.pz[i] * k);
   g.closePath(); g.lineJoin = 'round';
@@ -527,9 +580,31 @@ let mapView;
   const x0 = mapView.ox + track.px[0] * k, z0 = mapView.oz + track.pz[0] * k, h = track.roadHalf * k + 3;
   g.strokeStyle = '#ffb21f'; g.lineWidth = 5; g.beginPath();
   g.moveTo(x0 - track.nx[0] * h, z0 - track.nz[0] * h); g.lineTo(x0 + track.nx[0] * h, z0 + track.nz[0] * h); g.stroke();
+  const spot = (x, z) => [mapView.ox + x * k, mapView.oz + z * k];
+  g.fillStyle = '#d98a1f'; // karamel
+  for (const p of track.caramel) { g.beginPath(); g.arc(...spot(p.x, p.z), 6, 0, Math.PI * 2); g.fill(); }
+  g.strokeStyle = '#ff4d6d'; g.lineWidth = 5; // devrilmiş şeker
+  for (const o of track.canes) { g.beginPath(); g.moveTo(...spot(o.ax, o.az)); g.lineTo(...spot(o.bx, o.bz)); g.stroke(); }
+  for (const s of track.sections) { // parkur ve köprü
+    const line = (color, width) => {
+      g.beginPath();
+      for (let i = s.from; i < s.to; i++) g[i > s.from ? 'lineTo' : 'moveTo'](...spot(track.px[i], track.pz[i]));
+      g.strokeStyle = color; g.lineWidth = width; g.stroke();
+    };
+    line('#10141e', track.roadHalf * 2 * k + 5);
+    if (s.type === 'bridge') line('#a0623a', s.halfWidth * 2 * k);
+    else for (const p of s.platforms) { g.fillStyle = '#ff8fc0'; g.beginPath(); g.arc(...spot(p.x, p.z), Math.max(4, p.radius * k), 0, Math.PI * 2); g.fill(); }
+  }
+  g.strokeStyle = '#b57bff'; g.lineWidth = 4; g.setLineDash([5, 4]); // sakız topu geçitleri
+  for (const b of track.gumballs) {
+    g.beginPath(); g.moveTo(...spot(b.x - b.nx * track.roadHalf, b.z - b.nz * track.roadHalf));
+    g.lineTo(...spot(b.x + b.nx * track.roadHalf, b.z + b.nz * track.roadHalf)); g.stroke();
+  }
+  g.setLineDash([]);
   g.fillStyle = '#4ff2ff'; // hız pedleri
   for (const p of track.pads || []) { g.beginPath(); g.arc(mapView.ox + p.x * k, mapView.oz + p.z * k, 4.5, 0, Math.PI * 2); g.fill(); }
 }
+drawMapBase();
 function drawMinimap() {
   mapCtx.clearRect(0, 0, mapCanvas.width, mapCanvas.height);
   mapCtx.drawImage(mapBase, 0, 0);
@@ -570,4 +645,4 @@ goMenu();
 requestAnimationFrame(frame);
 
 // hata ayıklama / test için
-window.__kart = { track, audio, keys, view, soloCfg, RACE, get session() { return session; }, get room() { return room; }, get socket() { return socket; } };
+window.__kart = { get track() { return track; }, audio, keys, view, soloCfg, RACE, get session() { return session; }, get room() { return room; }, get socket() { return socket; } };

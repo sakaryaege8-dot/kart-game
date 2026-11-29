@@ -48,7 +48,7 @@ function resetKartItems(k) {
 
 function createItems(track, seed) {
   const boxes = [];
-  for (const f of ITEM.boxRows) {
+  for (const f of track.boxRows || ITEM.boxRows) {
     const i = Math.round(track.n * f);
     for (const lane of ITEM.boxLanes) boxes.push({ x: track.px[i] + track.nx[i] * lane, z: track.pz[i] + track.nz[i] * lane, t: 0 });
   }
@@ -86,7 +86,7 @@ function knock(k, nx, nz, push, keep) {
 }
 // noktayı duvarların içinde tutar
 function insideTrack(track, x, z, hint, margin) {
-  const q = track.query(x, z, hint), over = Math.abs(q.d) - (track.wallDist - margin);
+  const q = track.query(x, z, hint), over = Math.abs(q.d) - ((track.edge ? track.edge[q.idx] : track.wallDist) - margin);
   return over > 0 ? { x: x - q.nx * Math.sign(q.d) * over, z: z - q.nz * Math.sign(q.d) * over } : { x, z };
 }
 
@@ -129,7 +129,7 @@ function stepItems(world, inputs, dt, track, events, ctx) {
   for (const car of world.cars) {
     const k = car.kart, use = !!inputs[car.id]?.use, pressed = use && !k.prevUse;
     k.prevUse = use;
-    if (!pressed || !k.item || !live(car) || k.stunTimer > 0) continue;
+    if (!pressed || !k.item || !live(car) || k.stunTimer > 0 || ctx.blocked?.(k)) continue;
     const item = k.item, [fx, fz] = forward(k);
     k.item = null;
     events.push({ type: 'itemUse', car: car.id, item });
@@ -202,7 +202,7 @@ function stepItems(world, inputs, dt, track, events, ctx) {
       }
     } else if (h.type === 'portal') {
       const o = world.cars.find(c => c.id === h.owner);
-      if (!o || !targetable(o) || Math.hypot(o.kart.x - h.x, o.kart.z - h.z) > ITEM.portalRadius + radiusOf(o.kart)) continue;
+      if (!o || !targetable(o) || ctx.blocked?.(o.kart) || Math.hypot(o.kart.x - h.x, o.kart.z - h.z) > ITEM.portalRadius + radiusOf(o.kart)) continue;
       if (teleport(world, o, track, ctx, state)) { events.push({ type: 'itemTeleport', car: o.id }); h.t = 0; }
     } else if (h.type === 'hole') {
       for (const o of world.cars) {
@@ -239,6 +239,9 @@ function teleport(world, car, track, ctx, state) {
   for (let tries = 0; tries < 30 && target === null; tries++) {
     const i = Math.round(lerp(low, high, random(state)));
     if (Math.abs(i - from) < minSpan) continue;
+    if ((track.sections || []).some(s => i > s.from - 35 && i < s.to + 10)) continue;
+    // tuzakların içine ya da dibine ışınlama
+    if ([...(track.canes || []), ...(track.caramel || []), ...(track.gumballs || [])].some(o => Math.abs(o.i - i) < 30)) continue;
     if (world.cars.some(c => c !== car && Math.hypot(c.kart.x - track.px[i], c.kart.z - track.pz[i]) < 9)) continue;
     target = i;
   }
