@@ -112,9 +112,16 @@
   #playerList li { display: flex; justify-content: space-between; padding: 4px 6px; border-bottom: 1px solid var(--line); font-size: 14px; }
   #playerList small { color: var(--muted); }
   #lobbyStatus { font-size: 13px; color: var(--muted); margin: 8px 0 0; }
-  body:not(.ingame) #panel, body:not(.ingame) #side, body:not(.ingame) #gauge, body:not(.ingame) #help { display: none; }
+  body:not(.ingame) #itemSlot, body:not(.ingame) #panel, body:not(.ingame) #side, body:not(.ingame) #gauge, body:not(.ingame) #help { display: none; }
   #panel.online #sliders, #panel.online .btns { display: none; }
   #menuBtn { width: 100%; margin-top: 4px; }
+  #itemSlot { position: fixed; left: 16px; bottom: 52px; display: flex; align-items: center; gap: 10px; min-width: 180px; background: var(--panel); border: 2px solid var(--line); border-radius: 12px; padding: 8px 12px; }
+  #itemSlot[hidden] { display: none; }
+  #itemSlot.full { border-color: var(--item); box-shadow: 0 0 12px var(--item); }
+  #itemSlot i { width: 28px; height: 28px; border-radius: 7px; background: var(--item); border: 1px solid var(--line); }
+  #itemSlot b { display: block; font-size: 15px; }
+  #itemSlot small { color: var(--muted); font-size: 11px; }
+  .opt { display: block; margin-top: 8px; font-size: 13px; }
   .vehicles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin: 8px 0; }
   .box button.vehicle { padding: 6px 7px; text-align: left; font-weight: 400; }
   .box button.vehicle[aria-pressed="true"] { border-color: var(--ready); background: rgba(255, 178, 31, .18); }
@@ -200,6 +207,7 @@
     </div>
     <div class="sep"></div>
     <button id="soloBtn" class="wide">Tek başına (botlarla antrenman)</button>
+    <label class="opt"><input type="checkbox" id="soloItemsBox" checked> Tek başına modda eşyalar açık</label>
     <div id="menuError" role="alert"></div>
   </div>
 </div>
@@ -212,11 +220,14 @@
     <ul id="playerList"></ul>
     <div class="vehicles" role="group" aria-label="Araç seçimi"></div>
     <label><input type="checkbox" id="botsBox" checked> Boş yerlere bot koy</label>
+    <label class="opt"><input type="checkbox" id="itemsBox" checked> Eşyalar açık</label>
     <button id="startBtn" class="primary wide">Yarışı başlat</button>
     <button id="leaveBtn" class="wide">Odadan çık</button>
     <p id="lobbyStatus"></p>
   </div>
 </div>
+
+<div id="itemSlot" hidden><i></i><div><b id="itemName">Eşya yok</b><small id="itemHint">kutu topla</small></div></div>
 
 <div id="gauge">
   <div id="spdWrap"><div id="spd">0</div><div class="unit">km/sa</div></div>
@@ -224,7 +235,7 @@
   <div id="bar"><div id="fill"></div><div id="mark"></div></div>
 </div>
 
-<div id="help">W/↑ gaz · S/↓ fren-geri · A D / ← → dönüş · Space drift · Shift turbo · R yeniden başlat (tek başına) · M ses · H panel · Esc menü</div>
+<div id="help">W/↑ gaz · S/↓ fren-geri · A D / ← → dönüş · Space drift · Shift turbo · E eşya · R yeniden başlat (tek başına) · M ses · H panel · Esc menü</div>
 
 <script type="module" src="/main.js"></script>
 </body>

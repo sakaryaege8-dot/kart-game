@@ -2,7 +2,7 @@
 import {
   TUNABLES, F, START, goTime, defaultTuning, clamp, TRACK_VERSION, createDefaultTrack,
   RACE, BOTS, makeRoster, createWorld, resetWorld, stepWorld, standings, NEUTRAL_INPUT,
-  VEHICLES, cleanVehicle, vehicleCfg,
+  VEHICLES, cleanVehicle, vehicleCfg, ITEMS,
 } from '/shared/sim.js';
 import { createAudio, isStalled } from './audio.js';
 import { createRenderer } from './render.js';
@@ -40,11 +40,12 @@ const isTuningModified = () => Object.entries(TUNABLES).some(([k, t]) => Math.ab
 
 /* ===================== araç seçimi ===================== */
 let myVehicle = cleanVehicle(store.get('kartProto.vehicle'));
+let soloItems = store.get('kartProto.items') !== '0';  // tek başına modda eşyalar
 
 /* ===================== tek başına oturum (yerel simülasyon) ===================== */
 let soloSeed = 1 + Math.floor(Math.random() * 100000);
 function createSoloSession(running) {
-  const world = createWorld(track, makeRoster([{ name: 'Sen', vehicle: myVehicle }], BOTS.count, soloSeed), soloSeed);
+  const world = createWorld(track, makeRoster([{ name: 'Sen', vehicle: myVehicle }], BOTS.count, soloSeed), soloSeed, { items: soloItems });
   const me = world.cars[0];
   let acc = 0;
   return {
@@ -84,7 +85,7 @@ function useSession(next) {
 /* ===================== klavye ===================== */
 const keys = new Set();
 const GAME_CODES = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
-  'Space', 'ShiftLeft', 'ShiftRight', 'KeyR', 'KeyH', 'KeyM', 'Escape']);
+  'Space', 'ShiftLeft', 'ShiftRight', 'KeyE', 'KeyR', 'KeyH', 'KeyM', 'Escape']);
 
 addEventListener('keydown', e => {
   if (e.target instanceof HTMLInputElement && e.target.type === 'text') {
@@ -115,6 +116,7 @@ function readInput() {
     steer: (left ? 1 : 0) - (right ? 1 : 0),
     drift: keys.has('Space'),
     turbo: keys.has('ShiftLeft') || keys.has('ShiftRight'),
+    use: keys.has('KeyE'),
   };
 }
 
@@ -243,6 +245,8 @@ function onRoom(next) {
     `<li><span>${esc(p.name)}${p.id === room.youId ? ' (sen)' : ''}</span><small>${VEHICLES[cleanVehicle(p.vehicle)].name} ${p.id === room.hostId ? 'oda sahibi' : ''}${p.racing ? ' yarışta' : ''}</small></li>`).join('');
   el('botsBox').checked = room.bots;
   el('botsBox').disabled = !host || room.state === 'racing';
+  el('itemsBox').checked = room.items;
+  el('itemsBox').disabled = !host || room.state === 'racing';
   el('startBtn').hidden = !host;
   el('startBtn').disabled = room.state === 'racing';
   setText(el('lobbyStatus'), room.state === 'racing' ? 'Yarış sürüyor — bir sonrakinde sen de varsın.'
@@ -262,6 +266,14 @@ el('joinBtn').addEventListener('click', () => {
 el('soloBtn').addEventListener('click', e => { e.currentTarget.blur(); startSolo(); });
 el('startBtn').addEventListener('click', e => { e.currentTarget.blur(); audio.unlock(); socket.emit('start'); });
 el('botsBox').addEventListener('change', e => socket.emit('setBots', e.target.checked));
+el('itemsBox').addEventListener('change', e => socket.emit('setItems', e.target.checked));
+el('soloItemsBox').checked = soloItems;
+el('soloItemsBox').addEventListener('change', e => {
+  soloItems = e.target.checked;
+  store.set('kartProto.items', soloItems ? '1' : '0');
+  e.target.blur();
+  useSession(createSoloSession(false));
+});
 el('leaveBtn').addEventListener('click', () => goMenu());
 el('menuBtn').addEventListener('click', () => goMenu());
 el('copyCode').addEventListener('click', async e => {
@@ -365,7 +377,7 @@ function showResults() {
   const note = el('recordNote');
   note.className = newRecordThisRace ? 'new' : '';
   let text = newRecordThisRace ? 'YENİ REKOR: ' + fmtTime(record) : record ? 'Rekor tur: ' + fmtTime(record) : 'Henüz rekor yok';
-  if (race.lapEligible.includes(false)) text += ' · * ayarlar değişik, rekor sayılmaz';
+  if (race.lapEligible.includes(false)) text += session.world.items ? ' · * eşyalı yarışta rekor sayılmaz' : ' · * ayarlar değişik, rekor sayılmaz';
   note.textContent = text;
   updateResultButtons();
   resultsEl.hidden = false;
@@ -381,7 +393,7 @@ el('resMenuBtn').addEventListener('click', () => goMenu());
 function handleRaceEvent(ev) {
   if (ev.type === 'lap') {
     let msg = `tur ${ev.number}: ${fmtTime(ev.time)}`;
-    if (!ev.eligible) msg += '<small>ayarlar değişik, rekor sayılmaz</small>';
+    if (!ev.eligible) msg += session.world.items ? '' : '<small>ayarlar değişik, rekor sayılmaz</small>';
     else if (record === null || ev.time < record) {
       record = ev.time; store.set(recordKey(session.me.kart.vehicle), String(record)); newRecordThisRace = true;
       msg += '<small>yeni rekor!</small>';
@@ -396,10 +408,23 @@ function handleRaceEvent(ev) {
 let flashText = '', flashTimer = 0;
 function handleEvents(events) {
   for (const ev of events) {
-    const mine = ev.car === session.me.id || ev.other === session.me.id;
+    const me = session.me.kart;
+    const mine = ev.car === session.me.id || ev.other === session.me.id
+      || (ev.type === 'itemBoom' && Math.hypot(ev.x - me.x, ev.z - me.z) < 35);
     if (ev.type === 'blowup') view.smokeBurst(ev.car, mine ? 18 : 10);
+    if (ev.type.startsWith('item')) {
+      view.itemEvent(ev);
+      if (ev.type === 'itemHit') view.smokeBurst(ev.car, 6);
+      if (ev.type === 'itemUse' && ev.item === 'lightning' && ev.car !== session.me.id) { flashText = 'yıldırım geliyor!'; flashTimer = 1.2; }
+    }
     audio.onEvent(ev, mine);
     if (!mine) continue;
+    if (ev.type === 'itemHit') {
+      const name = ITEMS[ev.item].name;
+      if (ev.car === session.me.id) { flashText = `vuruldun<small>${name}</small>`; flashTimer = 1.4; view.shake(0.5); }
+      else { flashText = `isabet!<small>${name}</small>`; flashTimer = 1.0; }
+    }
+    if (ev.type === 'itemTeleport') { flashText = 'ışınlandın!'; flashTimer = 1.2; }
     if (ev.type === 'mini') { flashText = 'mini turbo'; flashTimer = 0.6; }
     if (ev.type === 'startBoost') { flashText = 'süper kalkış!'; flashTimer = 1.0; }
     if (ev.type === 'blowup') view.shake(0.35);
@@ -450,6 +475,15 @@ function updateHud(dt) {
     else html = 'DRIFT';
   }
   if (statusEl.dataset.html !== html) { statusEl.dataset.html = html; statusEl.innerHTML = html; }
+
+  // eşya yuvası
+  const slot = el('itemSlot');
+  slot.hidden = !session.world.items;
+  const active = kart.hammerTimer > 0 ? 'hammer' : kart.item;
+  setText(el('itemName'), active ? ITEMS[active].name : 'Eşya yok');
+  setText(el('itemHint'), kart.hammerTimer > 0 ? 'rakibe yaklaş' : kart.item ? 'E ile kullan' : 'kutu topla');
+  slot.style.setProperty('--item', active ? ITEMS[active].color : 'transparent');
+  slot.classList.toggle('full', !!active);
 
   // yarış kutusu
   setText(el('posNo'), `${session.order().indexOf(session.me) + 1}./${session.world.cars.length}`);
@@ -513,6 +547,7 @@ function frame(now) {
   handleEvents(session.update(dt, input, view.snapshot));
   view.render({
     cars: session.world.cars, me: session.me, alpha: session.alpha, dt,
+    items: session.world.items,
     steer: input.steer, maxSpeed: vehicleCfg(session.cfg, session.me.kart.vehicle).maxSpeed, offset: session.offset,
   });
   updateHud(dt);

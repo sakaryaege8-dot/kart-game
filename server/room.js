@@ -31,7 +31,7 @@ export function createRoomManager({ finishGrace = 60, allHumansGrace = 60, maxRa
   }
 
   function createRoom() {
-    const room = { code: newCode(), players: [], hostId: null, bots: true, state: 'lobby', race: null, raceCounter: 0, nextPlayerId: 1 };
+    const room = { code: newCode(), players: [], hostId: null, bots: true, items: true, state: 'lobby', race: null, raceCounter: 0, nextPlayerId: 1 };
     rooms.set(room.code, room);
     return room;
   }
@@ -39,7 +39,7 @@ export function createRoomManager({ finishGrace = 60, allHumansGrace = 60, maxRa
   function broadcastRoom(room) {
     for (const p of room.players) {
       p.send('room', {
-        code: room.code, state: room.state, hostId: room.hostId, youId: p.id, bots: room.bots,
+        code: room.code, state: room.state, hostId: room.hostId, youId: p.id, bots: room.bots, items: room.items,
         players: room.players.map(o => ({ id: o.id, name: o.name, vehicle: o.vehicle, racing: room.state === 'racing' && o.carId !== null })),
       });
     }
@@ -50,7 +50,7 @@ export function createRoomManager({ finishGrace = 60, allHumansGrace = 60, maxRa
     stopLoop(room);
     const seed = 1 + Math.floor(Math.random() * 100000);
     const roster = makeRoster(room.players.map(p => ({ name: p.name, vehicle: p.vehicle })), room.bots ? MAX_PLAYERS : 0, seed);
-    const world = createWorld(track, roster, seed);
+    const world = createWorld(track, roster, seed, { items: room.items });
     room.state = 'racing';
     room.race = { id: ++room.raceCounter, world, tick: 0, events: [], firstFinish: null, allHumansFinish: null, allFinish: null, timer: null, due: process.hrtime.bigint() };
     room.players.forEach((p, i) => {
@@ -58,7 +58,7 @@ export function createRoomManager({ finishGrace = 60, allHumansGrace = 60, maxRa
       p.inputs = new Map(); p.bits = 0; p.maxInputTick = 0; p.lastInputAt = 0;
     });
     broadcastRoom(room);
-    for (const p of room.players) p.send('raceStart', { raceId: room.race.id, roster, carId: p.carId, tick: 0 });
+    for (const p of room.players) p.send('raceStart', { raceId: room.race.id, roster, carId: p.carId, tick: 0, items: room.items });
     room.race.timer = setInterval(() => pump(room), 4);
   }
 
@@ -113,7 +113,7 @@ export function createRoomManager({ finishGrace = 60, allHumansGrace = 60, maxRa
     for (const p of room.players) {
       if (p.carId === null) continue;
       // m: oyuncunun girdileri sunucunun kaç tick önünde (istemci saatini buna göre ayarlar)
-      p.send('snap', { r: race.id, t: race.tick, m: p.maxInputTick ? p.maxInputTick - race.tick : null, cars, order, ev: race.events });
+      p.send('snap', { r: race.id, t: race.tick, m: p.maxInputTick ? p.maxInputTick - race.tick : null, cars, order, it: race.world.items, ev: race.events });
     }
     race.events = [];
   }
@@ -185,6 +185,7 @@ export function createRoomManager({ finishGrace = 60, allHumansGrace = 60, maxRa
       enter(target, data, ack);
     });
     socket.on('leave', leave);
+    socket.on('setItems', value => { if (isHost() && room.state !== 'racing') { room.items = !!value; broadcastRoom(room); } });
     // seçim bir sonraki yarışta geçerli olur
     socket.on('setVehicle', value => { if (room) { player.vehicle = cleanVehicle(value); broadcastRoom(room); } });
     socket.on('setBots', value => { if (isHost() && room.state !== 'racing') { room.bots = !!value; broadcastRoom(room); } });
@@ -202,7 +203,7 @@ export function createRoomManager({ finishGrace = 60, allHumansGrace = 60, maxRa
       if (++windowCount > MAX_INPUTS_PER_SEC) return;
       if (!Array.isArray(msg) || msg.length !== 3) return;
       const [raceId, tick, bits] = msg, current = room.race.tick;
-      if (raceId !== room.race.id || !Number.isInteger(tick) || !Number.isInteger(bits) || bits < 0 || bits > 63) return;
+      if (raceId !== room.race.id || !Number.isInteger(tick) || !Number.isInteger(bits) || bits < 0 || bits > 127) return;
       if (tick < current - 600 || tick > current + 240) return;
       player.lastInputAt = current;
       player.maxInputTick = Math.max(player.maxInputTick, tick);

@@ -1,0 +1,256 @@
+// Eşyalar: kutular, pistteki nesneler, dağıtım ve etkiler. Saf veri (sunucu ve istemci ortak).
+// Kararları yalnızca yetkili taraf verir (sunucu; tek başına modda yerel). Etkiler kart durumuna
+// zamanlayıcı olarak yazılır, stepKart onları okur → istemci tahmini aynı sonucu üretir.
+// Bu dosya sim.js'i içe aktarmaz (döngüsel bağımlılık olmasın).
+
+const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
+const lerp = (a, b, t) => a + (b - a) * t;
+
+// front / back: ilk sıradayken ve son sıradayken çıkma ağırlığı (arası doğrusal)
+const ITEMS = {
+  hammer:    { name: 'Dev Çekiç',        color: '#ff8a1f', front: 3,   back: 2 },
+  lightning: { name: 'Yıldırım',         color: '#ffe14a', front: 0,   back: 1.5 },
+  fake:      { name: 'Sahte Kutu',       color: '#ff5a5a', front: 4,   back: 1 },
+  portal:    { name: 'Portal',           color: '#3fe0d0', front: 0.5, back: 2 },
+  shrink:    { name: 'Küçültme Silahı',  color: '#7dff6a', front: 2,   back: 2.5 },
+  blackhole: { name: 'Kara Delik',       color: '#b57bff', front: 0.5, back: 2 },
+};
+
+const ITEM = {
+  boxRows: [0.13, 0.38, 0.63, 0.86],   // kutu sıralarının pist üzerindeki yeri
+  boxLanes: [-6, -2, 2, 6],
+  boxRadius: 1.1, boxRespawn: 5,
+  immunity: 2,                          // darbeden sonra yeni darbeye karşı koruma (sn)
+  hammerHold: 5, hammerReach: 7.5, hammerSide: 4.2, hammerPush: 17, hammerStun: 1.0,
+  fakeLife: 30, fakeArm: 0.7, fakeStun: 0.5, fakeSlow: 2.0, fakePush: 9,
+  zapDelay: 1.0, zapTime: 3.0,
+  shrinkRange: 38, shrinkSide: 9, shrinkTime: 4,
+  portalLife: 4, portalAhead: 9, portalRadius: 2.4, portalSpan: 0.25, portalMinSpan: 0.05,
+  holeLife: 4, holeBehind: 6, holeRadius: 14, holePull: 11, holePush: 17, holeStun: 0.7,
+};
+
+// stepKart'ın okuduğu etki çarpanları (etki yokken hepsi 1)
+const EFFECT = {
+  zapSpeed: 0.65, zapSteer: 0.5,
+  slowSpeed: 0.6,
+  shrinkSpeed: 0.75, shrinkAccel: 0.6, shrinkWeight: 0.5, shrinkRadius: 0.6,
+  slowedDecel: 20,                      // yavaşlatılan araç yeni azami hıza bu ivmeyle iner
+  stunGrip: 1.5,                        // kontrol kaybında savrulma yönü korunur
+};
+
+function resetKartItems(k) {
+  Object.assign(k, {
+    item: null, prevUse: false,
+    stunTimer: 0, slowTimer: 0, zapTimer: 0, zapWarn: 0, shrinkTimer: 0, hammerTimer: 0, immuneTimer: 0,
+    pullX: 0, pullZ: 0, teleportSeq: 0,
+  });
+}
+
+function createItems(track, seed) {
+  const boxes = [];
+  for (const f of ITEM.boxRows) {
+    const i = Math.round(track.n * f);
+    for (const lane of ITEM.boxLanes) boxes.push({ x: track.px[i] + track.nx[i] * lane, z: track.pz[i] + track.nz[i] * lane, t: 0 });
+  }
+  return { boxes, hazards: [], nextId: 1, rng: (Math.abs(Math.floor(seed)) % 2147483646) + 1 };
+}
+
+function random(state) {
+  state.rng = (state.rng * 16807) % 2147483647;
+  return state.rng / 2147483647;
+}
+
+// sıraya göre eşya seçimi: position 0 = lider, 1 = sonuncu
+function rollItem(state, position) {
+  const weights = Object.entries(ITEMS).map(([type, i]) => [type, lerp(i.front, i.back, clamp(position, 0, 1))]);
+  let r = random(state) * weights.reduce((s, [, w]) => s + w, 0);
+  for (const [type, w] of weights) { r -= w; if (r < 0) return type; }
+  return weights[0][0];
+}
+
+const forward = k => [Math.sin(k.heading), Math.cos(k.heading)];
+// o'nun k'ye göre konumu: ahead (+ önde), side (+ solda)
+function relative(k, o) {
+  const [fx, fz] = forward(k), dx = o.x - k.x, dz = o.z - k.z;
+  return { ahead: dx * fx + dz * fz, side: dx * fz - dz * fx, dist: Math.hypot(dx, dz) };
+}
+function setVelocity(k, vx, vz) {
+  const mag = Math.hypot(vx, vz);
+  if (mag < 0.3) { k.speed = 0; k.moveDir = k.heading; return; }
+  const sg = vx * Math.sin(k.heading) + vz * Math.cos(k.heading) >= 0 ? 1 : -1;
+  k.speed = sg * mag; k.moveDir = Math.atan2(sg * vx, sg * vz);
+}
+// hızı ölçekle ve (nx, nz) yönünde itme ekle
+function knock(k, nx, nz, push, keep) {
+  setVelocity(k, Math.sin(k.moveDir) * k.speed * keep + nx * push, Math.cos(k.moveDir) * k.speed * keep + nz * push);
+}
+// noktayı duvarların içinde tutar
+function insideTrack(track, x, z, hint, margin) {
+  const q = track.query(x, z, hint), over = Math.abs(q.d) - (track.wallDist - margin);
+  return over > 0 ? { x: x - q.nx * Math.sign(q.d) * over, z: z - q.nz * Math.sign(q.d) * over } : { x, z };
+}
+
+/* ctx: { vehicleOf, order() → sıralı araba listesi, raceCheckpoints, lineAlong(kart) } */
+function stepItems(world, inputs, dt, track, events, ctx) {
+  const state = world.items;
+  const live = c => c.race.phase === 'racing' && c.kart.stallTimer <= 0;
+  const targetable = c => c.race.phase === 'racing';
+  const vulnerable = c => targetable(c) && c.kart.immuneTimer <= 0;
+  const radiusOf = k => ctx.vehicleOf(k.vehicle).radius * (k.shrinkTimer > 0 ? EFFECT.shrinkRadius : 1);
+
+  // darbe: kontrol kaybı + koruma süresi
+  function hit(victim, by, item, stun = 0) {
+    const k = victim.kart;
+    if (stun > 0) { k.stunTimer = stun; k.drifting = false; k.bigActive = false; k.miniTimer = 0; }
+    k.immuneTimer = stun + ITEM.immunity;
+    events.push({ type: 'itemHit', car: victim.id, other: by, item });
+  }
+  function addHazard(type, owner, x, z, t, extra) {
+    state.hazards.push({ id: state.nextId++, type, owner, x, z, t, age: 0, ...extra });
+  }
+
+  // ---- kutular ----
+  for (const box of state.boxes) {
+    if (box.t > 0) { box.t = Math.max(0, box.t - dt); continue; }
+    for (const car of world.cars) {
+      const k = car.kart;
+      if (!targetable(car) || Math.hypot(k.x - box.x, k.z - box.z) > ITEM.boxRadius + radiusOf(k)) continue;
+      box.t = ITEM.boxRespawn;
+      if (!k.item && k.hammerTimer <= 0) {
+        const order = ctx.order();
+        k.item = rollItem(state, order.indexOf(car) / Math.max(1, order.length - 1));
+        events.push({ type: 'itemGet', car: car.id, item: k.item });
+      }
+      break;
+    }
+  }
+
+  // ---- kullanım ----
+  for (const car of world.cars) {
+    const k = car.kart, use = !!inputs[car.id]?.use, pressed = use && !k.prevUse;
+    k.prevUse = use;
+    if (!pressed || !k.item || !live(car) || k.stunTimer > 0) continue;
+    const item = k.item, [fx, fz] = forward(k);
+    k.item = null;
+    events.push({ type: 'itemUse', car: car.id, item });
+    if (item === 'hammer') k.hammerTimer = ITEM.hammerHold;
+    else if (item === 'fake') {
+      const p = insideTrack(track, k.x - fx * 3.8, k.z - fz * 3.8, k.trackIdx, 1.2);
+      addHazard('fake', car.id, p.x, p.z, ITEM.fakeLife);
+    } else if (item === 'lightning') {
+      addHazard('storm', car.id, k.x, k.z, ITEM.zapDelay);
+      for (const o of world.cars) if (o !== car && targetable(o)) o.kart.zapWarn = ITEM.zapDelay;
+    } else if (item === 'shrink') {
+      let best = null, bestDist = Infinity;
+      for (const o of world.cars) {
+        if (o === car || !targetable(o)) continue;
+        const r = relative(k, o.kart);
+        if (r.ahead > 0 && r.ahead < ITEM.shrinkRange && Math.abs(r.side) < ITEM.shrinkSide && r.dist < bestDist) { best = o; bestDist = r.dist; }
+      }
+      const end = best ? best.kart : { x: k.x + fx * ITEM.shrinkRange, z: k.z + fz * ITEM.shrinkRange };
+      addHazard('beam', car.id, k.x, k.z, 0.35, { x2: end.x, z2: end.z });
+      if (best && vulnerable(best)) { best.kart.shrinkTimer = ITEM.shrinkTime; hit(best, car.id, item); }
+    } else if (item === 'portal') {
+      const p = insideTrack(track, k.x + fx * ITEM.portalAhead, k.z + fz * ITEM.portalAhead, k.trackIdx, track.wallDist - track.roadHalf + 2);
+      addHazard('portal', car.id, p.x, p.z, ITEM.portalLife);
+    } else if (item === 'blackhole') {
+      const p = insideTrack(track, k.x - fx * ITEM.holeBehind, k.z - fz * ITEM.holeBehind, k.trackIdx, 2);
+      addHazard('hole', car.id, p.x, p.z, ITEM.holeLife);
+    }
+  }
+
+  // ---- taşınan çekiç ----
+  for (const car of world.cars) {
+    const k = car.kart;
+    if (k.hammerTimer <= 0 || !targetable(car) || k.stunTimer > 0) continue;
+    for (const o of world.cars) {
+      if (o === car || !vulnerable(o)) continue;
+      const r = relative(k, o.kart);
+      if (r.ahead < -0.5 || r.ahead > ITEM.hammerReach || Math.abs(r.side) > ITEM.hammerSide) continue;
+      const [fx, fz] = forward(k), sg = r.side >= 0 ? 1 : -1;
+      knock(o.kart, fz * sg, -fx * sg, ITEM.hammerPush, 0.5);      // yana savur
+      k.hammerTimer = 0;
+      events.push({ type: 'itemSwing', car: car.id, side: sg });
+      hit(o, car.id, 'hammer', ITEM.hammerStun);
+      break;
+    }
+  }
+
+  // ---- pistteki nesneler ----
+  for (const car of world.cars) { car.kart.pullX = 0; car.kart.pullZ = 0; }
+  for (const h of state.hazards) {
+    h.t -= dt; h.age += dt;
+    if (h.type === 'fake') {
+      if (h.age < ITEM.fakeArm) continue;
+      for (const o of world.cars) {
+        const k = o.kart;
+        if (o.id === h.owner || !vulnerable(o) || Math.hypot(k.x - h.x, k.z - h.z) > ITEM.boxRadius + radiusOf(k)) continue;
+        const d = Math.hypot(k.x - h.x, k.z - h.z) || 1;
+        knock(k, (k.x - h.x) / d, (k.z - h.z) / d, ITEM.fakePush, 0.35);
+        k.slowTimer = ITEM.fakeSlow;
+        events.push({ type: 'itemBoom', x: h.x, z: h.z, item: 'fake' });
+        hit(o, h.owner, 'fake', ITEM.fakeStun);
+        h.t = 0;
+        break;
+      }
+    } else if (h.type === 'storm') {
+      if (h.t > 0) continue;
+      for (const o of world.cars) {
+        if (o.id === h.owner || !vulnerable(o)) continue;
+        o.kart.zapTimer = ITEM.zapTime;
+        hit(o, h.owner, 'lightning');
+      }
+    } else if (h.type === 'portal') {
+      const o = world.cars.find(c => c.id === h.owner);
+      if (!o || !targetable(o) || Math.hypot(o.kart.x - h.x, o.kart.z - h.z) > ITEM.portalRadius + radiusOf(o.kart)) continue;
+      if (teleport(world, o, track, ctx, state)) { events.push({ type: 'itemTeleport', car: o.id }); h.t = 0; }
+    } else if (h.type === 'hole') {
+      for (const o of world.cars) {
+        const k = o.kart;
+        if (o.id === h.owner || !targetable(o)) continue;
+        const dx = h.x - k.x, dz = h.z - k.z, d = Math.hypot(dx, dz);
+        if (d > ITEM.holeRadius) continue;
+        if (h.t > 0) {
+          if (k.immuneTimer > 0 || d < 0.5) continue;
+          const pull = ITEM.holePull * (1 - 0.6 * d / ITEM.holeRadius) / (d || 1);
+          k.pullX += dx * pull; k.pullZ += dz * pull;
+          k.speed *= 1 - 0.7 * dt;
+          k.heading += Math.sin(h.age * 9 + o.id) * 0.9 * dt;     // yönü bozar
+        } else if (vulnerable(o)) {
+          knock(k, -dx / (d || 1), -dz / (d || 1), ITEM.holePush, 0.4);
+          hit(o, h.owner, 'blackhole', ITEM.holeStun);
+        }
+      }
+      if (h.t <= 0) events.push({ type: 'itemBoom', x: h.x, z: h.z, item: 'blackhole' });
+    }
+  }
+  state.hazards = state.hazards.filter(h => h.t > 0);
+}
+
+// Portal: bulunduğun yerden en çok ±%25 tur ileri/geri, start çizgisini atlatmadan, boş bir noktaya.
+// Kontrol noktaları yeni konuma göre düzeltilir.
+function teleport(world, car, track, ctx, state) {
+  const k = car.kart, r = car.race, n = track.n, from = k.trackIdx;
+  const behindLine = from > n / 2 && r.nextCp === 0;     // start gerisinde ya da çizgiyi geri geçmiş
+  const span = Math.round(n * ITEM.portalSpan), minSpan = Math.round(n * ITEM.portalMinSpan);
+  const low = Math.max(12, from - span), high = Math.min(n - 40, from + span);
+  if (behindLine || high <= low) return false;
+  let target = null;
+  for (let tries = 0; tries < 30 && target === null; tries++) {
+    const i = Math.round(lerp(low, high, random(state)));
+    if (Math.abs(i - from) < minSpan) continue;
+    if (world.cars.some(c => c !== car && Math.hypot(c.kart.x - track.px[i], c.kart.z - track.pz[i]) < 9)) continue;
+    target = i;
+  }
+  if (target === null) return false;
+  k.x = track.px[target]; k.z = track.pz[target];
+  k.heading = k.moveDir = Math.atan2(track.tx[target], track.tz[target]);
+  k.trackIdx = target; k.drifting = false; k.slip = 0; k.speed = Math.max(0, k.speed);
+  k.teleportSeq++;
+  let cp = 0;
+  while (cp < ctx.raceCheckpoints && Math.round(n * (cp + 1) / (ctx.raceCheckpoints + 1)) <= target) cp++;
+  r.nextCp = cp; r.lineSeen = true; r.prevIdx = target; r.prevAlong = ctx.lineAlong(k);
+  return true;
+}
+
+export { ITEMS, ITEM, EFFECT, resetKartItems, createItems, rollItem, stepItems };

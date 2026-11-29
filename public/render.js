@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { F, TAU, clamp, lerp, angDiff } from '/shared/sim.js';
 import { isStalled } from './audio.js';
+import { createItemsView } from './items-view.js';
 
 export function createRenderer(canvas, track) {
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
@@ -278,6 +279,7 @@ const tmpV = new THREE.Vector3(), lookV = new THREE.Vector3();
 
 // ---- arabalar ----
 let views = new Map(); // arabaId → görünüm
+const itemsView = createItemsView(scene);
 
 function disposeView(v) {
   scene.remove(v.root);
@@ -290,13 +292,14 @@ function setCars(cars, meId) {
   for (const v of views.values()) disposeView(v);
   views = new Map(cars.map(car => {
     const v = buildKart(car.color, car.id === meId ? 0xff5a3c : 0xf4f4f4, car.kart.vehicle);
-    v.steerVis = 0; v.smokeAcc = 0;
+    v.steerVis = 0; v.smokeAcc = 0; v.spin = 0; v.scale = 1; v.teleportSeq = car.kart.teleportSeq;
     v.prev = {}; snapshotCar(v, car.kart);
     scene.add(v.root);
     return [car.id, v];
   }));
   for (const p of smoke) { p.life = 0; p.mesh.visible = false; }
   cam.inited = false; cam.shake = 0;
+  itemsView.reset();
 }
 // her simülasyon adımından önce: ara değerleme için önceki konumlar
 function snapshot(cars) { for (const car of cars) { const v = views.get(car.id); if (v) snapshotCar(v, car.kart); } }
@@ -309,6 +312,12 @@ function renderKart(v, kart, steer, alpha, dt, offset) {
 
   v.root.position.set(x, 0, z);
   v.root.rotation.y = heading;
+  // küçültme ve kontrol kaybı (kendi etrafında dönme) yalnızca görseldir
+  v.scale = lerp(v.scale, kart.shrinkTimer > 0 ? 0.55 : 1, 1 - Math.exp(-10 * dt));
+  v.root.scale.setScalar(v.scale);
+  if (kart.stunTimer > 0) v.spin += dt * 13;
+  else v.spin = Math.abs(v.spin) < 0.02 ? 0 : lerp(v.spin % TAU, v.spin % TAU > Math.PI ? TAU : 0, 1 - Math.exp(-12 * dt));
+  v.root.rotation.y += v.spin;
   const spec = v.spec;
   // araba/kamyon kayarken dışa, motosiklet virajın içine yatar
   const tilt = spec.lean ? -v.steerVis * spec.lean * clamp(Math.abs(kart.speed) / 20, 0, 1)
@@ -345,17 +354,24 @@ function renderKart(v, kart, steer, alpha, dt, offset) {
   return { x, z, heading };
 }
 
+
 // me: takip edilen araba; offset yalnızca o araba için
-function render({ cars, me, alpha, dt, steer, maxSpeed, offset }) {
+function render({ cars, me, alpha, dt, steer, maxSpeed, offset, items }) {
   let mine = null;
   for (const car of cars) {
     const v = views.get(car.id);
     if (!v) continue;
     const isMe = car === me;
+    if (v.teleportSeq !== car.kart.teleportSeq) { // portal: eski konumdan kaydırma
+      v.teleportSeq = car.kart.teleportSeq;
+      snapshotCar(v, car.kart);
+      if (isMe) cam.inited = false;
+    }
     const pos = renderKart(v, car.kart, isMe ? steer : 0, alpha, dt, isMe ? offset : null);
     if (isMe) mine = { pos, v };
   }
   updateSmoke(dt);
+  itemsView.update(items, cars, views, dt);
   if (!mine) { renderer.render(scene, camera); return; }
 
   const kart = me.kart, { x, z, heading } = mine.pos, prev = mine.v.prev;
@@ -400,6 +416,7 @@ return {
     const v = views.get(carId);
     if (v) { v.prev.x += dx; v.prev.z += dz; v.prev.heading += dh; v.prev.moveDir += dm; }
   },
+  itemEvent(ev) { itemsView.onEvent(ev, views); },
   smokeBurst(carId, count) { const v = views.get(carId); if (v) spawnSmoke(v, count, true); },
   shake(amount) { cam.shake = Math.max(cam.shake, amount); },
 };

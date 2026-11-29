@@ -1,4 +1,5 @@
 // Ortak simülasyon: sunucu (Node) ve istemci (tarayıcı) aynı dosyayı kullanır. DOM / Three.js yok.
+import { EFFECT, resetKartItems, createItems, stepItems } from './items.js';
 /* =====================================================================
    CONFIG — kaydırıcıyla ayarlanan değerler + sabit fizik değerleri
    (SIM bölümü yalnızca bunları ve TRACK'i kullanır; ileride sunucuya taşınabilir)
@@ -223,7 +224,10 @@ function resetKart(s, track, slot) {
     // start: startResult = 'none' | 'armed' | 'cancelled' | 'normal' | 'blown'
     startClock: -START.readySec, startResult: 'none', stallTimer: 0, startBoostTimer: 0,
   });
+  resetKartItems(s);
 }
+
+const EFFECT_TIMERS = ['stunTimer', 'slowTimer', 'zapTimer', 'zapWarn', 'shrinkTimer', 'hammerTimer', 'immuneTimer'];
 
 function stepKart(s, inp, dt, track, baseCfg) {
   const cfg = vehicleCfg(baseCfg, s.vehicle);
@@ -262,6 +266,15 @@ function stepKart(s, inp, dt, track, baseCfg) {
     s.speed = 0;
     return events;
   }
+
+  // ---- eşya etkileri (zamanlayıcılar items.js tarafından kurulur) ----
+  for (const key of EFFECT_TIMERS) if (s[key] > 0) s[key] = Math.max(0, s[key] - dt);
+  const stunned = s.stunTimer > 0;
+  if (stunned) inp = NEUTRAL_INPUT; // kontrol kaybı
+  const speedMul = (s.zapTimer > 0 ? EFFECT.zapSpeed : 1) * (s.slowTimer > 0 ? EFFECT.slowSpeed : 1)
+    * (s.shrinkTimer > 0 ? EFFECT.shrinkSpeed : 1);
+  const accelMul = s.shrinkTimer > 0 ? EFFECT.shrinkAccel : 1;
+  const steerMul = s.zapTimer > 0 ? EFFECT.zapSteer : 1;
 
   const here = track.query(s.x, s.z, s.trackIdx);
   s.trackIdx = here.idx;
@@ -303,7 +316,7 @@ function stepKart(s, inp, dt, track, baseCfg) {
   } else {
     turn = inp.steer * cfg.turnRate * speedFactor * (s.speed < 0 ? -1 : 1);
   }
-  s.heading += turn * dt;
+  s.heading += turn * steerMul * dt;
 
   // ---- turbo ----
   if (turboPressed && !s.bigActive && s.bar >= F.bigThreshold) {
@@ -326,9 +339,10 @@ function stepKart(s, inp, dt, track, baseCfg) {
   const boosting = boostTarget > 0;
 
   // ---- hız ----
-  const maxNow = cfg.maxSpeed * (s.offroad ? F.offroadSpeedFrac : 1) * (1 + s.boostExtra);
+  const maxNow = cfg.maxSpeed * (s.offroad ? F.offroadSpeedFrac : 1) * (1 + s.boostExtra) * speedMul;
   if (s.speed > maxNow) {
-    s.speed = Math.max(maxNow, s.speed - (s.offroad ? F.offroadDecel : F.overspeedDecel) * dt);
+    const decel = speedMul < 1 ? EFFECT.slowedDecel : s.offroad ? F.offroadDecel : F.overspeedDecel;
+    s.speed = Math.max(maxNow, s.speed - decel * dt);
   }
   const gas = inp.throttle || boosting;
   if (inp.brake && !boosting) {
@@ -338,15 +352,15 @@ function stepKart(s, inp, dt, track, baseCfg) {
     if (s.speed < 0) s.speed = Math.min(0, s.speed + F.brake * dt);
     else if (s.speed < maxNow) {
       const mul = (s.bigActive || s.startBoostTimer > 0) ? F.bigAccelMul : boosting ? F.miniAccelMul : 1;
-      s.speed = Math.min(maxNow, s.speed + F.accel * mul * dt * (1 - 0.6 * s.speed / maxNow));
+      s.speed = Math.min(maxNow, s.speed + F.accel * mul * accelMul * dt * (1 - 0.6 * s.speed / maxNow));
     }
-  } else {
+  } else if (!stunned) {
     const drag = F.coastDrag * dt * (s.offroad ? 2 : 1);
     s.speed = Math.abs(s.speed) <= drag ? 0 : s.speed - Math.sign(s.speed) * drag;
   }
 
   // ---- tutuş / kayma ----
-  const grip = s.drifting ? lerp(F.gripNormal * 0.6, F.gripDriftMin, cfg.driftSlip) : F.gripNormal;
+  const grip = stunned ? EFFECT.stunGrip : s.drifting ? lerp(F.gripNormal * 0.6, F.gripDriftMin, cfg.driftSlip) : F.gripNormal;
   if (Math.abs(s.speed) < 0.5) s.moveDir = s.heading;
   else s.moveDir += angDiff(s.heading, s.moveDir) * Math.min(1, grip * dt);
   s.slip = angDiff(s.heading, s.moveDir);
@@ -356,8 +370,8 @@ function stepKart(s, inp, dt, track, baseCfg) {
   if (s.filling) s.bar = Math.min(1, s.bar + cfg.barFillRate * dt);
 
   // ---- hareket ----
-  s.x += Math.sin(s.moveDir) * s.speed * dt;
-  s.z += Math.cos(s.moveDir) * s.speed * dt;
+  s.x += (Math.sin(s.moveDir) * s.speed + s.pullX) * dt;   // pull: kara delik çekimi
+  s.z += (Math.cos(s.moveDir) * s.speed + s.pullZ) * dt;
 
   // ---- duvar ----
   const c = track.query(s.x, s.z, s.trackIdx);
@@ -447,7 +461,8 @@ function stepRace(r, kart, track, dt, tuningModified) {
           r.phase = 'finished'; r.total = crossTime; r.time = crossTime;
           events.push({ type: 'finish', total: crossTime });
         } else r.lap++;
-      } else if (r.lineSeen) {
+      } else if (r.lineSeen && raceTime - r.lapStart > 4) {
+        // tur yeni sayıldıysa (ör. darbeyle çizginin gerisine savrulup dönmek) uyarma
         events.push({ type: 'lapRejected' });
       }
       r.lineSeen = true;
@@ -497,9 +512,33 @@ function bendAhead(track, i, from, to) {
   return sum;
 }
 
-function botInput(bot, kart, track, baseCfg, dt, others) {
+// botun eşya kullanma kararı: uygun an gelince, çok bekletmeden
+function botWantsItem(bot, kart, track, others, dt) {
+  if (!kart.item) { bot.itemHeld = 0; return false; }
+  bot.itemHeld = (bot.itemHeld || 0) + dt;
+  const wait = 0.6 + (1 - bot.skill) * 5;
+  if (bot.itemHeld < wait) return false;
+  const [fx, fz] = [Math.sin(kart.heading), Math.cos(kart.heading)];
+  const rival = (from, to, side) => (others || []).some(o => {
+    if (o === kart) return false;
+    const dx = o.x - kart.x, dz = o.z - kart.z, ahead = dx * fx + dz * fz;
+    return ahead > from && ahead < to && Math.abs(dx * fz - dz * fx) < side;
+  });
+  const patient = bot.itemHeld > 7;
+  switch (kart.item) {
+    case 'hammer': return patient || rival(0, 18, 7);
+    case 'fake': return patient || rival(-28, -3, 8);
+    case 'blackhole': return patient || rival(-24, -3, 10);
+    case 'shrink': return patient || rival(3, 34, 8);
+    case 'portal': return Math.abs(bendAhead(track, kart.trackIdx, 0, 20)) < 0.4;
+    default: return true;
+  }
+}
+
+// portal: botun kendi açık portalı (varsa ona sürer)
+function botInput(bot, kart, track, baseCfg, dt, others, portal) {
   const cfg = vehicleCfg(baseCfg, kart.vehicle);
-  const inp = { throttle: false, brake: false, steer: 0, drift: false, turbo: false };
+  const inp = { throttle: false, brake: false, steer: 0, drift: false, turbo: false, use: false };
   if (kart.startClock < goTime()) { inp.throttle = kart.startClock >= bot.startPress; return inp; }
   if (kart.stallTimer > 0) return inp;
 
@@ -540,7 +579,14 @@ function botInput(bot, kart, track, baseCfg, dt, others) {
     }
   }
   const t = (i + look) % n;
-  const want = Math.atan2(track.px[t] + track.nx[t] * lane - kart.x, track.pz[t] + track.nz[t] * lane - kart.z);
+  let want = Math.atan2(track.px[t] + track.nx[t] * lane - kart.x, track.pz[t] + track.nz[t] * lane - kart.z);
+  if (portal) {
+    const toPortal = Math.atan2(portal.x - kart.x, portal.z - kart.z);
+    if (Math.abs(angDiff(toPortal, kart.heading)) < 0.9) want = toPortal;
+  }
+  // eşya: tuşa bir adım bas, bırak
+  inp.use = !bot.usePressed && botWantsItem(bot, kart, track, others, dt);
+  bot.usePressed = inp.use;
 
   // viraj hızı: ilerideki en sıkı yeri bul, oraya yetişecek kadar frenle
   let allowed = Infinity;
@@ -558,7 +604,7 @@ function botInput(bot, kart, track, baseCfg, dt, others) {
   if (bot.skill >= BOTS.driftSkill) {
     if (!kart.drifting) {
       if (Math.abs(longBend) > 1.0 && speed > cfg.maxSpeed * 0.6 && Math.abs(here.d) < track.roadHalf - 2) {
-        inp.drift = true;
+        inp.drift = !portal;
         inp.steer = Math.sign(longBend);
         inp.throttle = true;
         return inp;
@@ -623,18 +669,19 @@ function makeRoster(humans, botCount, botSeed) {
   return roster;
 }
 
-function createWorld(track, roster, seed = 1) {
+function createWorld(track, roster, seed = 1, options = {}) {
   const cars = roster.map(r => {
     const kart = createKartState(track, undefined, r.vehicle);
     return { id: r.id, name: r.name, color: r.color, human: r.human, kart, race: createRaceState(kart, track), bot: null };
   });
-  const world = { cars, seed };
+  const world = { cars, seed, useItems: !!options.items, items: null };
   resetWorld(world, track, seed);
   return world;
 }
 
 function resetWorld(world, track, seed) {
   world.seed = seed;
+  world.items = world.useItems ? createItems(track, seed) : null;
   const botCount = world.cars.filter(c => !c.human).length;
   let botIndex = 0, humanIndex = 0;
   for (const car of world.cars) {
@@ -644,6 +691,12 @@ function resetWorld(world, track, seed) {
     resetRace(car.race, car.kart, track);
     car.bot = car.human ? null : createBot(index, seed, botCount);
   }
+}
+
+// çarpışma gövdesi: küçültülen araç hem daha küçük hem daha hafif
+function bodyOf(k) {
+  const v = vehicleOf(k.vehicle);
+  return k.shrinkTimer > 0 ? { radius: v.radius * EFFECT.shrinkRadius, weight: v.weight * EFFECT.shrinkWeight } : v;
 }
 
 // daire çarpışması: arabaları ayırır ve hız alışverişi yapar. Mini turboyu iptal etmez (yalnızca duvar eder).
@@ -662,7 +715,7 @@ function collideKarts(karts, track) {
   };
   for (let i = 0; i < karts.length; i++) for (let j = i + 1; j < karts.length; j++) {
     const a = karts[i], b = karts[j];
-    const va = vehicleOf(a.vehicle), vb = vehicleOf(b.vehicle);
+    const va = bodyOf(a), vb = bodyOf(b);
     const min = va.radius + vb.radius, total = va.weight + vb.weight;
     let dx = b.x - a.x, dz = b.z - a.z;
     let d = Math.hypot(dx, dz);
@@ -689,9 +742,12 @@ function collideKarts(karts, track) {
 function stepWorld(world, inputs, dt, track, cfg, tuningModified = false) {
   const events = [];
   const karts = world.cars.map(c => c.kart);
+  const used = {};
   for (const car of world.cars) {
+    const portal = car.bot && world.items?.hazards.find(h => h.type === 'portal' && h.owner === car.id);
     const input = car.race.phase === 'finished' ? NEUTRAL_INPUT
-      : car.bot ? botInput(car.bot, car.kart, track, cfg, dt, karts) : (inputs[car.id] || NEUTRAL_INPUT);
+      : car.bot ? botInput(car.bot, car.kart, track, cfg, dt, karts, portal) : (inputs[car.id] || NEUTRAL_INPUT);
+    used[car.id] = input;
     for (const e of stepKart(car.kart, input, dt, track, cfg)) events.push({ ...e, car: car.id });
   }
   // yarışı bitirenler çarpışmaya girmez (pistte engel olmasınlar)
@@ -699,8 +755,15 @@ function stepWorld(world, inputs, dt, track, cfg, tuningModified = false) {
   for (const h of collideKarts(active.map(c => c.kart), track)) {
     events.push({ type: 'bump', car: active[h.i].id, other: active[h.j].id, strength: h.strength });
   }
+  if (world.items) {
+    stepItems(world, used, dt, track, events, {
+      vehicleOf, raceCheckpoints: RACE.checkpoints,
+      order: () => standings(world, track), lineAlong: kart => lineAlong(kart, track),
+    });
+  }
+  // eşyalı yarışta tur süreleri rekora sayılmaz
   for (const car of world.cars) {
-    for (const e of stepRace(car.race, car.kart, track, dt, car.human && tuningModified)) events.push({ ...e, car: car.id });
+    for (const e of stepRace(car.race, car.kart, track, dt, (car.human && tuningModified) || !!world.items)) events.push({ ...e, car: car.id });
   }
   return events;
 }
@@ -726,9 +789,10 @@ function standings(world, track) {
 const createDefaultTrack = () => createTrack(roundedPath(TRACK_CORNERS, TRACK_START), { roadHalf: 9, wallDist: 14 });
 
 // ağda girdi tek bir sayı olarak taşınır
-const encodeInput = i => (i.throttle ? 1 : 0) | (i.brake ? 2 : 0) | (i.steer > 0 ? 4 : 0) | (i.steer < 0 ? 8 : 0) | (i.drift ? 16 : 0) | (i.turbo ? 32 : 0);
-const decodeInput = b => ({ throttle: !!(b & 1), brake: !!(b & 2), steer: (b & 4 ? 1 : 0) - (b & 8 ? 1 : 0), drift: !!(b & 16), turbo: !!(b & 32) });
+const encodeInput = i => (i.throttle ? 1 : 0) | (i.brake ? 2 : 0) | (i.steer > 0 ? 4 : 0) | (i.steer < 0 ? 8 : 0) | (i.drift ? 16 : 0) | (i.turbo ? 32 : 0) | (i.use ? 64 : 0);
+const decodeInput = b => ({ throttle: !!(b & 1), brake: !!(b & 2), steer: (b & 4 ? 1 : 0) - (b & 8 ? 1 : 0), drift: !!(b & 16), turbo: !!(b & 32), use: !!(b & 64) });
 
+export { ITEMS, ITEM, EFFECT } from './items.js';
 export {
   VEHICLES, vehicleOf, cleanVehicle, vehicleCfg,
   encodeInput, decodeInput,

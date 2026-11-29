@@ -123,6 +123,24 @@ export function createAudio() {
     go() { tone(880, 0.5, { vol: 0.25 }); },
     onEvent(ev, mine) {
       if (!ctx) return;
+      if (ev.type === 'itemUse' && ev.item === 'lightning') [1200, 900, 1400].forEach((f, i) => tone(f, 0.12, { type: 'sawtooth', vol: 0.14, delay: i * 0.1, to: f * 0.7 }));
+      if (ev.type === 'itemBoom' && mine) { burst(0.5, 900, { vol: 0.45, to: 70 }); tone(120, 0.4, { type: 'sine', vol: 0.3, to: 30 }); }
+      if (mine) {
+        if (ev.type === 'itemGet') [700, 880, 1180].forEach((f, i) => tone(f, 0.08, { type: 'triangle', vol: 0.15, delay: i * 0.06 }));
+        if (ev.type === 'itemUse') {
+          if (ev.item === 'hammer') tone(160, 0.25, { type: 'square', vol: 0.16, to: 320 });
+          else if (ev.item === 'shrink') tone(1400, 0.35, { type: 'sine', vol: 0.2, to: 300 });
+          else if (ev.item === 'portal') tone(240, 0.5, { type: 'triangle', vol: 0.22, to: 960 });
+          else if (ev.item === 'blackhole') tone(300, 0.7, { type: 'sawtooth', vol: 0.16, to: 45 });
+          else if (ev.item === 'fake') tone(420, 0.12, { type: 'triangle', vol: 0.16, to: 260 });
+        }
+        if (ev.type === 'itemSwing') { burst(0.2, 400, { vol: 0.3, to: 1800, type: 'bandpass', q: 2 }); }
+        if (ev.type === 'itemHit') {
+          if (ev.item === 'lightning') { burst(0.35, 5000, { vol: 0.4, to: 300 }); tone(900, 0.25, { type: 'sawtooth', vol: 0.2, to: 80 }); }
+          else { burst(0.25, 600, { vol: 0.45, to: 90 }); tone(140, 0.3, { type: 'square', vol: 0.22, to: 50 }); }
+        }
+        if (ev.type === 'itemTeleport') { burst(0.5, 300, { vol: 0.25, to: 4000, type: 'bandpass', q: 3 }); tone(900, 0.4, { type: 'sine', vol: 0.2, to: 200 }); }
+      }
       if (ev.type === 'blowup') { burst(0.8, 1600, { vol: mine ? 0.6 : 0.2, to: 80 }); tone(180, 0.6, { type: 'sawtooth', vol: mine ? 0.25 : 0.08, to: 35 }); }
       if (!mine) return;
       if (ev.type === 'mini') { burst(0.3, 600, { vol: 0.2, to: 2600, type: 'bandpass', q: 2 }); tone(500, 0.18, { type: 'triangle', vol: 0.15, to: 900 }); }

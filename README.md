@@ -33,6 +33,7 @@ Sonra `http://localhost:5173` adresini aç. Aynı ağdaki cihazlar, sunucunun ya
 | A D / ← → | Dönüş |
 | Space | Drift (0,7 sn sonra bırakınca mini turbo) |
 | Shift | Turbo (bar en az %50 iken) |
+| E | Eşya kullan |
 | R | Yeniden başlat (tek başına) |
 | M / H / Esc | Ses / panel / menü |
 
@@ -49,6 +50,21 @@ Geri sayımda "2" sırasında gaza basıp GO'ya kadar tutarsan süper kalkış, 
 | Çarpışma | savrulur | normal | iter |
 
 Değerler `shared/sim.js` içindeki `VEHICLES` tablosunda.
+
+## Eşyalar
+
+Pistteki kutulardan çıkar; aynı anda tek eşya taşınır. Gerideyken güçlü eşya ihtimali artar. Odada kapatılabilir; en iyi tur rekoru yalnızca eşyasız yarışlarda tutulur.
+
+| Eşya | Etki |
+|---|---|
+| Dev Çekiç | 5 sn önde taşınır; yakın rakibi yana savurur, kontrolünü kaybettirir |
+| Yıldırım | 1 sn sonra tüm rakipleri yavaşlatır, direksiyonu zayıflatır |
+| Sahte Kutu | Arkaya bırakılır; çarpan savrulur ve yavaşlar |
+| Portal | Öne açılır; giren, turun en çok %25'i kadar ileri ya da geri ışınlanır |
+| Küçültme Silahı | Öndeki rakibi küçültür: daha yavaş, daha hafif |
+| Kara Delik | Arkada oluşur; rakipleri çeker, sonra patlayıp savurur |
+
+Değerler `shared/items.js` içinde.
 
 ## Yapı
 

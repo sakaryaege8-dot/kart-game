@@ -13,7 +13,7 @@ const PREDICTED_EVENTS = new Set(['mini', 'big', 'startBoost', 'blowup', 'go', '
 
 export function createOnlineSession({ track, start, rtt, send, onCorrection }) {
   const cfg = defaultTuning();
-  const world = createWorld(track, start.roster, 1);
+  const world = createWorld(track, start.roster, 1, { items: start.items });
   const me = world.cars[start.carId];
   const history = new Map();               // tick → girdi
   const snaps = [];                        // sunucu paketleri (ara değerleme için)
@@ -38,7 +38,7 @@ export function createOnlineSession({ track, start, rtt, send, onCorrection }) {
   // sunucu durumundan itibaren onaylanmamış girdileri yeniden oynat
   function reconcile(snap) {
     const k = me.kart;
-    const old = { x: k.x, z: k.z, heading: k.heading, moveDir: k.moveDir };
+    const old = { x: k.x, z: k.z, heading: k.heading, moveDir: k.moveDir, seq: k.teleportSeq };
     Object.assign(me.race, snap.cars[me.id].r);
     Object.assign(k, snap.cars[me.id].k);
     if (tick < snap.t) { tick = snap.t; return; }
@@ -51,7 +51,8 @@ export function createOnlineSession({ track, start, rtt, send, onCorrection }) {
     const dist = Math.hypot(dx, dz);
     stats.snaps++;
     if (dist > 0.01) { stats.corrections++; stats.totalCorrection += dist; stats.maxCorrection = Math.max(stats.maxCorrection, dist); }
-    if (dist > SNAP_DISTANCE) { offset.x = offset.z = offset.heading = 0; stats.hardSnaps++; }
+    if (k.teleportSeq !== old.seq) offset.x = offset.z = offset.heading = 0;          // portal: yumuşatma yok
+    else if (dist > SNAP_DISTANCE) { offset.x = offset.z = offset.heading = 0; stats.hardSnaps++; }
     else { offset.x += dx; offset.z += dz; offset.heading += dh; }
     onCorrection?.(me.id, -dx, -dz, -dh, angDiff(k.moveDir, old.moveDir));
     for (const t of history.keys()) if (t < snap.t - 5) history.delete(t);
@@ -68,7 +69,8 @@ export function createOnlineSession({ track, start, rtt, send, onCorrection }) {
     const f = b.t > a.t ? clamp((renderTick - a.t) / (b.t - a.t), 0, 1) : 1;
     for (const car of world.cars) {
       if (car === me) continue;
-      const ka = a.cars[car.id].k, kb = b.cars[car.id].k;
+      const kb = b.cars[car.id].k, before = a.cars[car.id].k;
+      const ka = before.teleportSeq === kb.teleportSeq ? before : kb;   // ışınlanma kaydırılmaz
       Object.assign(car.kart, kb, {
         x: lerp(ka.x, kb.x, f), z: lerp(ka.z, kb.z, f),
         heading: ka.heading + angDiff(kb.heading, ka.heading) * f,
@@ -101,10 +103,11 @@ export function createOnlineSession({ track, start, rtt, send, onCorrection }) {
         if (data.b && car.human) { car.human = false; car.name += ' (bot)'; }
         if (car !== me) Object.assign(car.race, data.r);
       }
+      if (snap.it) world.items = snap.it;
       reconcile(snap);
       for (const e of snap.ev) {
         const mine = e.car === me.id || e.other === me.id;
-        if (e.type === 'bump' ? mine : e.car === me.id ? !PREDICTED_EVENTS.has(e.type) : e.type === 'blowup') pendingEvents.push(e);
+        if (e.type.startsWith('item') || (e.type === 'bump' ? mine : e.car === me.id ? !PREDICTED_EVENTS.has(e.type) : e.type === 'blowup')) pendingEvents.push(e);
       }
     },
 
