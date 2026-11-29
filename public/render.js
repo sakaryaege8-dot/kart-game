@@ -2,6 +2,10 @@ import * as THREE from 'three';
 import { F, TAU, MECH, clamp, lerp, angDiff } from '/shared/sim.js';
 import { isStalled } from './audio.js';
 import { createItemsView } from './items-view.js';
+import { toon, createSky, HORIZON } from './toon.js';
+import { createScenery } from './scenery.js';
+import { buildKart } from './vehicles.js';
+import { createEffects } from './effects.js';
 
 export function createRenderer(canvas, track) {
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
@@ -10,23 +14,33 @@ renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
 const scene = new THREE.Scene();
-const SKY = 0x8ec5ec;
-scene.background = new THREE.Color(SKY);
-scene.fog = new THREE.Fog(SKY, 140, 450);
+scene.fog = new THREE.Fog(HORIZON, 200, 680);
+const sky = createSky();
+scene.add(sky);
 
 const camera = new THREE.PerspectiveCamera(70, 1, 0.1, 1000);
 
-scene.add(new THREE.HemisphereLight(0xdfefff, 0x4a6a3a, 1.1));
-const sun = new THREE.DirectionalLight(0xffffff, 1.6);
+scene.add(new THREE.HemisphereLight(0xeaf6ff, 0x7fb85c, 1.5));
+const sun = new THREE.DirectionalLight(0xfff1d6, 2.0);
 sun.castShadow = true;
-sun.shadow.mapSize.set(1024, 1024);
+sun.shadow.mapSize.set(2048, 2048);
+sun.shadow.normalBias = 0.03;
 Object.assign(sun.shadow.camera, { left: -25, right: 25, top: 25, bottom: -25, near: 1, far: 150 });
 scene.add(sun, sun.target);
 
-function lambert(color, extra = {}) { return new THREE.MeshLambertMaterial({ color, ...extra }); }
-
-// zemin
-const ground = new THREE.Mesh(new THREE.PlaneGeometry(1200, 1200), lambert(0x7dbb5a));
+// zemin: biçilmiş çim şeritleri
+const grassTexture = (() => {
+  const cv = document.createElement('canvas'); cv.width = cv.height = 64;
+  const g = cv.getContext('2d');
+  g.fillStyle = '#6fd04a'; g.fillRect(0, 0, 64, 64);
+  g.fillStyle = '#63c442'; g.fillRect(0, 0, 32, 32); g.fillRect(32, 32, 32, 32);
+  const tex = new THREE.CanvasTexture(cv);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.repeat.set(50, 50);
+  tex.anisotropy = 4;
+  return tex;
+})();
+const ground = new THREE.Mesh(new THREE.PlaneGeometry(1200, 1200), toon(0xffffff, { map: grassTexture }));
 ground.rotation.x = -Math.PI / 2;
 ground.receiveShadow = true;
 scene.add(ground);
@@ -54,17 +68,21 @@ function bandMesh(o1, o2, y, colorAt) {
   g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   g.setAttribute('color', new THREE.BufferAttribute(col, 3));
   g.computeVertexNormals();
-  const m = new THREE.Mesh(g, lambert(0xffffff, { vertexColors: true, side: THREE.DoubleSide }));
+  const m = new THREE.Mesh(g, toon(0xffffff, { vertexColors: true, side: THREE.DoubleSide }));
   m.receiveShadow = true;
   scene.add(m);
   return m;
 }
 const RH = track.roadHalf, WD = track.wallDist;
-const offroadCol = (i, c) => c.set((Math.floor(i / 6) % 2) ? 0x5f9a45 : 0x659f49);
+const offroadCol = (i, c) => c.set((Math.floor(i / 6) % 2) ? 0xf2c463 : 0xeaba57); // kum şeridi
 bandMesh(RH, WD, 0.02, offroadCol);
 bandMesh(-WD, -RH, 0.02, offroadCol);
-bandMesh(-RH, RH, 0.04, (i, c) => c.set(0x4b4f58));
-const curbCol = (i, c) => c.set((Math.floor(i / 3) % 2) ? 0xd8322f : 0xf2f2f2);
+bandMesh(-RH, RH, 0.04, (i, c) => c.set(0x59607a));
+// kenar çizgileri ve kesik orta çizgi
+bandMesh(RH - 1.35, RH - 1.1, 0.05, (i, c) => c.set(0xffffff));
+bandMesh(-RH + 1.1, -RH + 1.35, 0.05, (i, c) => c.set(0xffffff));
+bandMesh(-0.14, 0.14, 0.05, (i, c) => c.set((i % 6) < 3 ? 0xdfe4f5 : 0x59607a));
+const curbCol = (i, c) => c.set((Math.floor(i / 3) % 2) ? 0xff3d4f : 0xffffff);
 bandMesh(RH - 0.9, RH, 0.06, curbCol);
 bandMesh(-RH, -RH + 0.9, 0.06, curbCol);
 // başlangıç çizgisi (dama)
@@ -75,7 +93,7 @@ bandMesh(-RH, -RH + 0.9, 0.06, curbCol);
     x.fillStyle = (i + j) % 2 ? '#111' : '#fff'; x.fillRect(i * 8, j * 8, 8, 8);
   }
   const tex = new THREE.CanvasTexture(cv); tex.magFilter = THREE.NearestFilter;
-  const line = new THREE.Mesh(new THREE.PlaneGeometry(RH * 2, 2.2), new THREE.MeshLambertMaterial({ map: tex }));
+  const line = new THREE.Mesh(new THREE.PlaneGeometry(RH * 2, 2.2), toon(0xffffff, { map: tex }));
   line.rotation.x = -Math.PI / 2;
   line.rotation.z = Math.atan2(track.tx[0], track.tz[0]);
   line.position.set(track.px[0], 0.07, track.pz[0]);
@@ -107,7 +125,8 @@ for (const p of track.pads || []) {
 function wallMesh(offset) {
   const n = track.n, { px, pz, nx, nz } = track;
   const H = 1.3, T = 0.6;
-  const mesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), lambert(0xffffff), n);
+  const mesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), toon(0xffffff), n);
+  const rail = new THREE.InstancedMesh(mesh.geometry, toon(0xffffff), n); // üstteki açık renk korkuluk
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0);
   const p = new THREE.Vector3(), sc = new THREE.Vector3(), c = new THREE.Color();
   for (let i = 0; i < n; i++) {
@@ -118,179 +137,26 @@ function wallMesh(offset) {
     q.setFromAxisAngle(up, Math.atan2(bx - ax, bz - az));
     m4.compose(p.set((ax + bx) / 2, H / 2, (az + bz) / 2), q, sc.set(T, H, len + 0.08));
     mesh.setMatrixAt(i, m4);
-    mesh.setColorAt(i, c.set((Math.floor(i / 5) % 2) ? 0xe94b3c : 0xf4f4f4));
+    mesh.setColorAt(i, c.set((Math.floor(i / 5) % 2) ? 0x2f8cff : 0xffd02e));
+    m4.compose(p.set((ax + bx) / 2, H + 0.09, (az + bz) / 2), q, sc.set(T + 0.18, 0.18, len + 0.1));
+    rail.setMatrixAt(i, m4);
   }
   mesh.castShadow = true; mesh.receiveShadow = true;
-  scene.add(mesh);
+  scene.add(mesh, rail);
 }
 wallMesh(WD + 0.3);
 wallMesh(-WD - 0.3);
 
-// ağaçlar (pist dışında)
-{
-  let seed = 7;
-  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-  const trunkG = new THREE.BoxGeometry(0.8, 2, 0.8), leafG = new THREE.ConeGeometry(2.6, 6, 6);
-  const trunkM = lambert(0x7a5230), leafM = lambert(0x2f7a3a, { flatShading: true });
-  let placed = 0;
-  for (let tries = 0; tries < 2000 && placed < 110; tries++) {
-    const x = (rnd() - 0.5) * 500, z = (rnd() - 0.5) * 450;
-    if (Math.abs(track.query(x, z).d) < WD + 6) continue;
-    const t = new THREE.Group();
-    const trunk = new THREE.Mesh(trunkG, trunkM); trunk.position.y = 1;
-    const leaf = new THREE.Mesh(leafG, leafM); leaf.position.y = 5;
-    const s = 0.7 + rnd() * 0.8;
-    t.add(trunk, leaf); t.scale.setScalar(s); t.position.set(x, 0, z); t.rotation.y = rnd() * TAU;
-    leaf.castShadow = true;
-    scene.add(t); placed++;
-  }
-}
+// ağaçlar, tribünler, start kapısı, tepeler ve süsler
+const scenery = createScenery(scene, track);
 
-// ---- kutulardan araçlar ----
-// Model ölçüleri: flame (egzoz alevi), engine (duman), spark (drift kıvılcımı), wheelRadius,
-// cam (takip mesafesi/yüksekliği), roll (kayarken dışa yatma), lean (virajda içe yatma)
-const MODEL_SPECS = {
-  car:   { flameX: [0.25, -0.25], flameY: 0.75, flameZ: -1.7, engine: [1.0, -1.3], sparks: [[0.95, -1.45], [-0.95, -1.45]], wheelRadius: 0.32, camDist: 7, camHeight: 3.1, roll: 0.35, lean: 0 },
-  moto:  { flameX: [0.22], flameY: 0.62, flameZ: -1.45, engine: [0.9, -0.8], sparks: [[0, -1.35]], wheelRadius: 0.45, camDist: 6.2, camHeight: 2.8, roll: 0, lean: 0.9 },
-  truck: { flameX: [0.75, -0.75], flameY: 0.7, flameZ: -2.75, engine: [2.3, 1.6], sparks: [[1.35, -2.1], [-1.35, -2.1]], wheelRadius: 0.5, camDist: 9, camHeight: 4.4, roll: 0.18, lean: 0 },
-};
-
-function buildKart(mainColor, helmetColor, type) {
-  const spec = MODEL_SPECS[type] || MODEL_SPECS.car;
-  const root = new THREE.Group();
-  const body = new THREE.Group(); root.add(body);
-  const wheels = [], steerPivots = [];
-  const box = (w, h, d, x, y, z, color, parent = body) => {
-    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), lambert(color));
-    m.position.set(x, y, z); m.castShadow = true; parent.add(m); return m;
-  };
-  // hubSide: jant kapağının baktığı yönler
-  const wheel = (parent, x, y, z, width, r, front, hubSides) => {
-    const pivot = new THREE.Group(); pivot.position.set(x, y, z); parent.add(pivot);
-    const w = box(width, r, r, 0, 0, 0, 0x15161a, pivot);
-    for (const side of hubSides) box(0.06, r * 0.45, r * 0.45, side * (width / 2 + 0.015), 0, 0, 0xcfd3da, w);
-    wheels.push(w); if (front) steerPivots.push(pivot);
-  };
-  const MAIN = mainColor, DARK = 0x22252c, GREY = 0x8a8f99, SUIT = 0xf0f0f0, GLASS = 0x9fd6ff;
-
-  if (type === 'moto') {
-    box(0.4, 0.3, 1.6, 0, 0.65, 0, MAIN);             // şasi
-    box(0.55, 0.4, 0.7, 0, 0.95, 0.2, MAIN);          // depo
-    box(0.45, 0.45, 0.35, 0, 1.0, 0.85, MAIN);        // ön kaporta
-    box(0.3, 0.18, 0.08, 0, 1.05, 1.06, 0xfff2b0);    // far
-    box(0.42, 0.18, 0.8, 0, 0.9, -0.55, DARK);        // sele
-    box(0.35, 0.22, 0.45, 0, 0.98, -1.05, MAIN);      // kuyruk
-    box(0.5, 0.35, 0.6, 0, 0.5, 0.1, GREY);           // motor
-    box(0.16, 0.16, 0.9, 0.22, 0.62, -0.95, GREY);    // egzoz
-    box(0.12, 0.7, 0.12, 0, 0.75, 1.05, DARK);        // ön çatal
-    box(1.0, 0.09, 0.09, 0, 1.32, 0.7, DARK);         // gidon
-    box(0.55, 0.65, 0.4, 0, 1.4, -0.3, SUIT).rotation.x = 0.35;  // sürücü gövde
-    box(0.14, 0.14, 0.75, 0.34, 1.45, 0.2, SUIT);     // kollar
-    box(0.14, 0.14, 0.75, -0.34, 1.45, 0.2, SUIT);
-    box(0.18, 0.55, 0.25, 0.3, 0.85, -0.15, DARK);    // bacaklar
-    box(0.18, 0.55, 0.25, -0.3, 0.85, -0.15, DARK);
-    box(0.52, 0.5, 0.55, 0, 1.97, -0.05, helmetColor);// kask
-    box(0.44, 0.18, 0.06, 0, 1.98, 0.25, DARK);       // vizör
-    wheel(body, 0, 0.45, 1.2, 0.28, 0.9, true, [1, -1]);   // tekerlekler gövdeyle birlikte yatar
-    wheel(body, 0, 0.45, -1.05, 0.36, 0.9, false, [1, -1]);
-  } else if (type === 'truck') {
-    box(2.3, 0.35, 5.0, 0, 0.75, 0, DARK);            // şasi
-    box(2.5, 1.6, 1.6, 0, 1.75, 1.5, MAIN);           // kabin
-    box(2.1, 0.65, 0.08, 0, 2.1, 2.31, GLASS);        // ön cam
-    box(0.08, 0.55, 0.8, 1.26, 2.1, 1.6, GLASS);      // yan camlar
-    box(0.08, 0.55, 0.8, -1.26, 2.1, 1.6, GLASS);
-    box(2.6, 0.4, 0.35, 0, 0.8, 2.5, GREY);           // ön tampon
-    box(0.35, 0.22, 0.06, 0.85, 1.2, 2.33, 0xfff2b0); // farlar
-    box(0.35, 0.22, 0.06, -0.85, 1.2, 2.33, 0xfff2b0);
-    box(0.6, 0.35, 0.6, 0, 2.72, 1.5, helmetColor);   // tepe lambası (kendi aracını ayırt etmek için)
-    box(2.5, 1.35, 3.0, 0, 1.65, -0.95, 0xd9dde4);    // kasa
-    box(2.54, 0.35, 3.04, 0, 1.65, -0.95, MAIN);      // kasa şeridi
-    box(0.22, 1.5, 0.22, 1.05, 2.4, 0.62, GREY);      // egzoz boruları
-    box(0.22, 1.5, 0.22, -1.05, 2.4, 0.62, GREY);
-    box(0.3, 0.25, 0.1, 0.85, 0.75, -2.52, 0xff3b30); // stop lambaları
-    box(0.3, 0.25, 0.1, -0.85, 0.75, -2.52, 0xff3b30);
-    for (const [z, front] of [[1.6, true], [-0.7, false], [-1.85, false]]) {
-      for (const side of [1, -1]) wheel(root, side * 1.3, 0.5, z, 0.5, 1.0, front, [side]);
-    }
-  } else {
-    box(1.6, 0.35, 2.6, 0, 0.45, 0, MAIN);            // şasi
-    box(1.2, 0.3, 0.8, 0, 0.45, 1.6, MAIN);           // burun
-    box(1.9, 0.22, 0.3, 0, 0.35, 2.05, DARK);         // ön tampon
-    box(0.35, 0.35, 1.4, 0.95, 0.45, -0.1, 0xffd23f); // yan kasalar
-    box(0.35, 0.35, 1.4, -0.95, 0.45, -0.1, 0xffd23f);
-    box(0.9, 0.6, 0.45, 0, 0.85, -0.75, DARK);        // koltuk
-    box(0.7, 0.55, 0.5, 0, 0.95, -0.35, SUIT);        // sürücü gövde
-    box(0.6, 0.55, 0.6, 0, 1.5, -0.35, helmetColor);  // kask
-    box(0.5, 0.2, 0.06, 0, 1.52, -0.04, DARK);        // vizör
-    box(0.55, 0.08, 0.08, 0, 1.0, 0.3, DARK);         // direksiyon
-    box(0.8, 0.4, 0.5, 0, 0.75, -1.2, GREY);          // motor
-    box(0.12, 0.5, 0.12, 0.6, 0.95, -1.35, DARK);     // kanat ayakları
-    box(0.12, 0.5, 0.12, -0.6, 0.95, -1.35, DARK);
-    box(1.8, 0.08, 0.45, 0, 1.22, -1.4, MAIN);        // arka kanat
-    box(0.16, 0.16, 0.4, 0.25, 0.75, -1.5, GREY);     // egzozlar
-    box(0.16, 0.16, 0.4, -0.25, 0.75, -1.5, GREY);
-    for (const [x, z, front] of [[0.95, 1.05, true], [-0.95, 1.05, true], [0.95, -0.95, false], [-0.95, -0.95, false]]) {
-      wheel(root, x, front ? 0.3 : 0.35, z, front ? 0.35 : 0.45, front ? 0.6 : 0.7, front, [Math.sign(x)]);
-    }
-  }
-
-  // turbo alevi
-  const flameMat = new THREE.MeshBasicMaterial({ color: 0xff8a1f, transparent: true, opacity: 0.9 });
-  const flames = spec.flameX.map(x => {
-    const f = new THREE.Mesh(new THREE.ConeGeometry(0.16, 1, 6), flameMat);
-    f.rotation.x = -Math.PI / 2; // uç geriye
-    f.position.set(x, spec.flameY, spec.flameZ);
-    body.add(f); return f;
-  });
-  // drift kıvılcımları
-  const sparkMat = new THREE.MeshBasicMaterial({ color: 0xffe08a, transparent: true, opacity: 0.95 });
-  const sparks = spec.sparks.map(([x, z]) => {
-    const m = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.3, 0.3), sparkMat);
-    m.position.set(x, 0.15, z);
-    root.add(m); return m;
-  });
-  return { root, body, wheels, steerPivots, flames, flameMat, sparks, sparkMat, spec };
-}
-/* ===================== duman (motor patlaması) ===================== */
-const smoke = [];
-{
-  const g = new THREE.BoxGeometry(0.6, 0.6, 0.6);
-  for (let i = 0; i < 140; i++) {
-    const m = new THREE.Mesh(g, new THREE.MeshLambertMaterial({ color: 0x555555, transparent: true, opacity: 0, depthWrite: false }));
-    m.visible = false; scene.add(m);
-    smoke.push({ mesh: m, life: 0, max: 1, vx: 0, vy: 0, vz: 0, grow: 1 });
-  }
-}
+/* ===================== efektler ===================== */
+const effects = createEffects(scene, camera);
 const enginePos = new THREE.Vector3();
-let smokeCursor = 0;
 function spawnSmoke(view, count, burst) {
   view.root.updateMatrixWorld();
   view.root.localToWorld(enginePos.set(0, view.spec.engine[0], view.spec.engine[1]));
-  for (let k = 0; k < count; k++) {
-    const p = smoke[smokeCursor]; smokeCursor = (smokeCursor + 1) % smoke.length;
-    const fire = burst && k < 5;
-    p.max = p.life = burst ? 0.8 + Math.random() * 0.6 : 1.2 + Math.random() * 0.8;
-    p.vx = (Math.random() - 0.5) * (burst ? 4 : 0.8);
-    p.vz = (Math.random() - 0.5) * (burst ? 4 : 0.8);
-    p.vy = burst ? 2 + Math.random() * 3 : 1 + Math.random() * 1.2;
-    p.grow = burst ? 2 : 1.2;
-    p.mesh.material.color.set(fire ? 0xff8a1f : (burst ? 0x2e2e2e : 0x6a6a6a));
-    p.mesh.position.copy(enginePos);
-    p.mesh.rotation.set(Math.random() * 3, Math.random() * 3, 0);
-    p.mesh.visible = true;
-  }
-}
-function updateSmoke(dt) {
-  for (const p of smoke) {
-    if (p.life <= 0) continue;
-    p.life -= dt;
-    if (p.life <= 0) { p.mesh.visible = false; continue; }
-    const age = 1 - p.life / p.max;
-    p.mesh.position.x += p.vx * dt; p.mesh.position.y += p.vy * dt; p.mesh.position.z += p.vz * dt;
-    p.vx *= 0.96; p.vz *= 0.96;
-    p.mesh.scale.setScalar(0.6 + age * p.grow);
-    p.mesh.material.opacity = 0.5 * (1 - age);
-  }
+  effects.engineSmoke(enginePos, count, burst);
 }
 
 /* ===================== kamera ===================== */
@@ -303,7 +169,7 @@ const itemsView = createItemsView(scene);
 
 function disposeView(v) {
   scene.remove(v.root);
-  v.root.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); });
+  v.root.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.material && !o.material.userData.shared) o.material.dispose(); });
 }
 function snapshotCar(v, k) { const p = v.prev; p.x = k.x; p.z = k.z; p.heading = k.heading; p.moveDir = k.moveDir; }
 
@@ -314,6 +180,8 @@ function setCars(cars, meId) {
     const v = buildKart(car.color, car.id === meId ? 0xff5a3c : 0xf4f4f4, car.kart.vehicle);
     v.steerVis = 0; v.smokeAcc = 0; v.spin = 0; v.scale = 1; v.teleportSeq = car.kart.teleportSeq;
     v.prev = {}; snapshotCar(v, car.kart);
+    v.accel = 0; v.lastSpeed = car.kart.speed; v.pitch = 0; v.pitchVel = 0; v.wasBoost = false;
+    v.trail = []; v.tireAcc = 0; v.sparkAcc = 0; v.emberAcc = 0;
     // rüzgar koridoru çizgileri
     v.wind = new THREE.Group();
     const windMaterial = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.55, depthWrite: false });
@@ -325,7 +193,7 @@ function setCars(cars, meId) {
     scene.add(v.root);
     return [car.id, v];
   }));
-  for (const p of smoke) { p.life = 0; p.mesh.visible = false; }
+  effects.reset();
   cam.inited = false; cam.shake = 0;
   itemsView.reset();
 }
@@ -353,7 +221,19 @@ function renderKart(v, kart, steer, alpha, dt, offset) {
   v.body.rotation.z = lerp(v.body.rotation.z, tilt, 1 - Math.exp(-10 * dt));
   // patlamış motor titrer ve tüter
   const sputter = isStalled(kart);
-  v.body.position.set(sputter ? (Math.random() - 0.5) * 0.06 : 0, sputter ? Math.random() * 0.04 : 0, 0);
+  // süspansiyon: hızlanınca arkaya çöker, frende öne dalar; hızlıyken hafif titrer
+  const accel = dt > 0 ? clamp((kart.speed - v.lastSpeed) / dt, -60, 60) : 0;
+  v.lastSpeed = kart.speed;
+  v.accel = lerp(v.accel, accel, 1 - Math.exp(-8 * dt));
+  const boosting = kart.boostExtra > 0.005;
+  if (boosting && !v.wasBoost) v.pitchVel -= 0.9; // turbo başlayınca burun kalkar
+  v.wasBoost = boosting;
+  const step = Math.min(dt, 1 / 30);
+  v.pitchVel += ((clamp(-v.accel * 0.0025, -0.07, 0.07) - v.pitch) * 140 - v.pitchVel * 13) * step;
+  v.pitch += v.pitchVel * step;
+  v.body.rotation.x = v.pitch * (spec.lean ? 0.5 : 1);
+  const rumble = Math.sin(performance.now() / 38 + v.root.id) * 0.012 * clamp(Math.abs(kart.speed) / 25, 0, 1);
+  v.body.position.set(sputter ? (Math.random() - 0.5) * 0.06 : 0, rumble + (sputter ? Math.random() * 0.04 : 0), 0);
   if (sputter) {
     v.smokeAcc += dt * 10;
     while (v.smokeAcc >= 1) { spawnSmoke(v, 1, false); v.smokeAcc -= 1; }
@@ -371,7 +251,7 @@ function renderKart(v, kart, steer, alpha, dt, offset) {
     f.scale.set(1 + boostVis * 0.6, 0.4 + boostVis * 1.6 * flick, 1 + boostVis * 0.6);
     f.position.z = spec.flameZ - f.scale.y * 0.5;
   }
-  v.flameMat.color.set(kart.bigActive ? 0xff7a1a : 0x6cc8ff);
+  v.flameMat.color.set(kart.bigActive ? 0xff7a1a : 0x3fb4ff);
 
   const showSparks = kart.drifting && Math.abs(kart.slip) > F.slipThreshold;
   for (const s of v.sparks) {
@@ -381,7 +261,48 @@ function renderKart(v, kart, steer, alpha, dt, offset) {
   if (kart.driftHitWall) v.sparkMat.color.set(0x999999);
   else if (kart.driftTime >= F.miniMinTime) v.sparkMat.color.set(0x4fb6ff);
   else v.sparkMat.color.set(0xffe08a);
+  emitDriving(v, kart, x, z, dt, showSparks, boosting);
   return { x, z, heading };
+}
+
+// lastik izi, duman, toz, kıvılcım ve turbo korları
+const emberPos = new THREE.Vector3();
+function emitDriving(v, kart, x, z, dt, drifting, boosting) {
+  const spec = v.spec, yaw = v.root.rotation.y, sin = Math.sin(yaw), cos = Math.cos(yaw), s = v.scale;
+  const speed = Math.abs(kart.speed);
+  const skidding = drifting || (kart.stunTimer > 0 && speed > 4);
+  const offroad = speed > 6 && Math.abs(track.query(x, z).d) > RH;
+  const tires = spec.tracks.map(([lx, lz]) => ({ x: x + (cos * lx + sin * lz) * s, z: z + (cos * lz - sin * lx) * s }));
+
+  tires.forEach((tire, i) => {
+    const last = v.trail[i];
+    const far = last ? Math.hypot(tire.x - last.x, tire.z - last.z) : 0;
+    if (!skidding || offroad || far > 4) v.trail[i] = skidding && !offroad ? tire : null;
+    else if (!last) v.trail[i] = tire;
+    else if (far > 0.35) { effects.mark(last.x, last.z, tire.x, tire.z, spec.tireWidth * s); v.trail[i] = tire; }
+  });
+
+  v.tireAcc = skidding || offroad ? v.tireAcc + dt * 34 : 0;
+  while (v.tireAcc >= 1) {
+    v.tireAcc -= 1;
+    for (const tire of tires) (offroad ? effects.dust : effects.tireSmoke)(tire.x, tire.z, s, sin * kart.speed * 0.35, cos * kart.speed * 0.35);
+  }
+  v.sparkAcc = drifting ? v.sparkAcc + dt * 40 : 0;
+  while (v.sparkAcc >= 1) {
+    v.sparkAcc -= 1;
+    for (const tire of tires) effects.spark(tire.x, tire.z, -sin * 4, -cos * 4, v.sparkMat.color);
+  }
+  v.emberAcc = boosting ? v.emberAcc + dt * 28 : 0;
+  if (v.emberAcc >= 1) {
+    v.root.updateMatrixWorld();
+    while (v.emberAcc >= 1) {
+      v.emberAcc -= 1;
+      for (const fx of spec.flameX) {
+        v.body.localToWorld(emberPos.set(fx, spec.flameY, spec.flameZ - 0.8));
+        effects.ember(emberPos, sin * kart.speed * 0.5, cos * kart.speed * 0.5, v.flameMat.color);
+      }
+    }
+  }
 }
 
 
@@ -400,10 +321,11 @@ function render({ cars, me, alpha, dt, steer, maxSpeed, offset, items }) {
     const pos = renderKart(v, car.kart, isMe ? steer : 0, alpha, dt, isMe ? offset : null);
     if (isMe) mine = { pos, v };
   }
-  updateSmoke(dt);
+  sky.position.set(camera.position.x, 0, camera.position.z);
+  scenery.update(dt);
   padTexture.offset.y = (padTexture.offset.y - dt * 2.5) % 1;
   itemsView.update(items, cars, views, dt);
-  if (!mine) { renderer.render(scene, camera); return; }
+  if (!mine) { effects.update(dt, 0); renderer.render(scene, camera); return; }
 
   const kart = me.kart, { x, z, heading } = mine.pos, prev = mine.v.prev;
   const moveDir = prev.moveDir + angDiff(kart.moveDir, prev.moveDir) * alpha + (offset ? offset.heading : 0);
@@ -420,10 +342,12 @@ function render({ cars, me, alpha, dt, steer, maxSpeed, offset, items }) {
   camera.position.lerp(tmpV, 1 - Math.exp(-12 * dt));
   cam.shake = Math.max(0, cam.shake - dt * 2);
   if (cam.shake > 0) camera.position.add(tmpV.set((Math.random() - 0.5) * cam.shake, (Math.random() - 0.5) * cam.shake, 0));
-  lookV.set(x + Math.sin(cam.yaw) * 4, 1.2, z + Math.cos(cam.yaw) * 4);
+  lookV.set(x + Math.sin(cam.yaw) * 4, mine.v.spec.lookY, z + Math.cos(cam.yaw) * 4);
   camera.lookAt(lookV);
   const fov = 68 + speedN * 6 + kart.boostExtra * 18;
   if (Math.abs(camera.fov - fov) > 0.05) { camera.fov = lerp(camera.fov, fov, 1 - Math.exp(-6 * dt)); camera.updateProjectionMatrix(); }
+
+  effects.update(dt, clamp(kart.boostExtra / 0.3, 0, 1));
 
   // gölge ışığı arabayı takip eder
   sun.position.set(x + 30, 50, z + 20);
