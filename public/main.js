@@ -188,6 +188,7 @@ async function connect() {
     const { io } = await import('/socket.io/socket.io.esm.min.js');
     socket = io({ autoConnect: false, reconnection: false });
     socket.on('room', onRoom);
+    socket.on('notice', text => { if (screen === 'lobby') setText(el('lobbyStatus'), String(text)); else setText(el('again'), String(text)); });
     socket.on('raceStart', start => {
       setPanelMode(true);
       useSession(createOnlineSession({
@@ -226,7 +227,7 @@ async function enterRoom(event, data) {
   setMenuError('');
   store.set('kartProto.name', nameInput.value.trim());
   try { await connect(); }
-  catch (e) { setMenuError('Sunucuya bağlanılamadı. Oyun "npm start" ile açık mı?'); return; }
+  catch (e) { setMenuError('Sunucuya bağlanılamadı. Sunucu uyanıyor olabilir; yaklaşık 1 dakika sonra tekrar dene.'); return; }
   socket.timeout(5000).emit(event, { ...data, vehicle: myVehicle }, (err, reply) => {
     if (err) setMenuError('Sunucu yanıt vermedi.');
     else if (!reply.ok) setMenuError(reply.error);

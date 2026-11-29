@@ -13,6 +13,14 @@ npm start
 
 Sonra `http://localhost:5173` adresini aç. Aynı ağdaki cihazlar, sunucunun yazdığı "Aynı ağdan" adresini kullanır.
 
+## İnternete yayınlama (Render)
+
+1. [render.com](https://render.com) hesabınla **New → Blueprint** seç ve bu repoyu bağla. Ayarlar `render.yaml` dosyasından okunur.
+2. Yayın bitince verilen `https://….onrender.com` adresini paylaş.
+3. Kontrol: `npm run smoke -- https://ADRES` iki sahte oyuncuyla kısa bir yarış başlatıp gecikmeyi ve sunucu yükünü raporlar.
+
+Ücretsiz planda sunucu 15 dakika kullanılmayınca uyur; ilk açılış yaklaşık 1 dakika sürer. `main` dalına her gönderim sunucuyu yeniden yayınlar ve süren yarışları kapatır. Aynı anda en çok `MAX_RACES` (varsayılan 5) yarış yürür.
+
 ## Oynanış
 
 - **Online:** biri oda kurar, diğerleri 5 harfli kodla katılır (en çok 8 kişi, boş yerlere bot).

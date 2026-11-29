@@ -2,9 +2,13 @@
   "name": "kart-game",
   "private": true,
   "type": "module",
+  "engines": {
+    "node": ">=22 <25"
+  },
   "scripts": {
     "start": "node server/index.js",
-    "test": "node test/online.test.js"
+    "test": "node test/online.test.js",
+    "smoke": "node test/smoke.js"
   },
   "dependencies": {
     "express": "^5.3.0",
