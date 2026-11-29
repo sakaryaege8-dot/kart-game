@@ -1,6 +1,6 @@
 // Odalar, lobi ve sunucu yetkili yarış döngüsü
 import {
-  createDefaultTrack, defaultTuning, createWorld, makeRoster, createBot, stepWorld, standings, decodeInput, NEUTRAL_INPUT,
+  createDefaultTrack, defaultTuning, cleanVehicle, createWorld, makeRoster, createBot, stepWorld, standings, decodeInput, NEUTRAL_INPUT,
 } from '../shared/sim.js';
 
 const STEP = 1 / 60;
@@ -37,7 +37,7 @@ export function createRoomManager({ finishGrace = 60, allHumansGrace = 60,maxRac
     for (const p of room.players) {
       p.send('room', {
         code: room.code, state: room.state, hostId: room.hostId, youId: p.id, bots: room.bots,
-        players: room.players.map(o => ({ id: o.id, name: o.name, racing: room.state === 'racing' && o.carId !== null })),
+        players: room.players.map(o => ({ id: o.id, name: o.name, vehicle: o.vehicle, racing: room.state === 'racing' && o.carId !== null })),
       });
     }
   }
@@ -45,8 +45,9 @@ export function createRoomManager({ finishGrace = 60, allHumansGrace = 60,maxRac
   /* ---------- yarış ---------- */
   function startRace(room) {
     stopLoop(room);
-    const roster = makeRoster(room.players.map(p => p.name), room.bots ? MAX_PLAYERS : 0);
-    const world = createWorld(track, roster, 1 + Math.floor(Math.random() * 100000));
+    const seed = 1 + Math.floor(Math.random() * 100000);
+    const roster = makeRoster(room.players.map(p => ({ name: p.name, vehicle: p.vehicle })), room.bots ? MAX_PLAYERS : 0, seed);
+    const world = createWorld(track, roster, seed);
     room.state = 'racing';
     room.race = { id: ++room.raceCounter, world, tick: 0, events: [], firstFinish: null, allHumansFinish: null, allFinish: null, timer: null, due: process.hrtime.bigint() };
     room.players.forEach((p, i) => {
@@ -126,8 +127,8 @@ export function createRoomManager({ finishGrace = 60, allHumansGrace = 60,maxRac
   }
 
   /* ---------- oyuncu giriş / çıkış ---------- */
-  function addPlayer(room, send, name) {
-    const player = { id: room.nextPlayerId++, name, send, carId: null, inputs: new Map(), bits: 0, maxInputTick: 0, lastInputAt: 0 };
+  function addPlayer(room, send, name, vehicle) {
+    const player = { id: room.nextPlayerId++, name, vehicle, send, carId: null, inputs: new Map(), bits: 0, maxInputTick: 0, lastInputAt: 0 };
     room.players.push(player);
     if (room.hostId === null) room.hostId = player.id;
     return player;
@@ -155,8 +156,8 @@ export function createRoomManager({ finishGrace = 60, allHumansGrace = 60,maxRac
     const reply = (ack, data) => { if (typeof ack === 'function') outbound(() => ack(data)); };
     const leave = () => { if (room) removePlayer(room, player); room = player = null; };
     const isHost = () => room && room.hostId === player.id;
-    const enter = (target, name, ack) => {
-      room = target; player = addPlayer(room, send, name);
+    const enter = (target, data, ack) => {
+      room = target; player = addPlayer(room, send, cleanName(data?.name), cleanVehicle(data?.vehicle));
       reply(ack, { ok: true, code: room.code });
       broadcastRoom(room);
     };
@@ -164,7 +165,7 @@ export function createRoomManager({ finishGrace = 60, allHumansGrace = 60,maxRac
     socket.on('create', (data, ack) => {
       leave();
       if (rooms.size >= MAX_ROOMS) { reply(ack, { ok: false, error: 'Sunucu dolu, biraz sonra dene.' }); return; }
-      enter(createRoom(), cleanName(data?.name), ack);
+      enter(createRoom(), data, ack);
     });
     socket.on('join', (data, ack) => {
       leave();
@@ -172,9 +173,11 @@ export function createRoomManager({ finishGrace = 60, allHumansGrace = 60,maxRac
       const target = rooms.get(code);
       if (!target) { reply(ack, { ok: false, error: 'Bu kodla bir oda yok.' }); return; }
       if (target.players.length >= MAX_PLAYERS) { reply(ack, { ok: false, error: 'Oda dolu (8 kişi).' }); return; }
-      enter(target, cleanName(data?.name), ack);
+      enter(target, data, ack);
     });
     socket.on('leave', leave);
+    // seçim bir sonraki yarışta geçerli olur
+    socket.on('setVehicle', value => { if (room) { player.vehicle = cleanVehicle(value); broadcastRoom(room); } });
     socket.on('setBots', value => { if (isHost() && room.state !== 'racing') { room.bots = !!value; broadcastRoom(room); } });
     socket.on('start', () => { if (isHost() && room.state !== 'racing') startRace(room); });
     socket.on('toLobby', () => { if (isHost() && room.state === 'results') toLobby(room); });

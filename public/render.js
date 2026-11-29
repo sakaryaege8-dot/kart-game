@@ -125,63 +125,110 @@ wallMesh(-WD - 0.3);
   }
 }
 
-// ---- kutulardan araba ----
-function buildKart(mainColor, helmetColor) {
+// ---- kutulardan araçlar ----
+// Model ölçüleri: flame (egzoz alevi), engine (duman), spark (drift kıvılcımı), wheelRadius,
+// cam (takip mesafesi/yüksekliği), roll (kayarken dışa yatma), lean (virajda içe yatma)
+const MODEL_SPECS = {
+  car:   { flameX: [0.25, -0.25], flameY: 0.75, flameZ: -1.7, engine: [1.0, -1.3], sparks: [[0.95, -1.45], [-0.95, -1.45]], wheelRadius: 0.32, camDist: 7, camHeight: 3.1, roll: 0.35, lean: 0 },
+  moto:  { flameX: [0.22], flameY: 0.62, flameZ: -1.45, engine: [0.9, -0.8], sparks: [[0, -1.35]], wheelRadius: 0.45, camDist: 6.2, camHeight: 2.8, roll: 0, lean: 0.9 },
+  truck: { flameX: [0.75, -0.75], flameY: 0.7, flameZ: -2.75, engine: [2.3, 1.6], sparks: [[1.35, -2.1], [-1.35, -2.1]], wheelRadius: 0.5, camDist: 9, camHeight: 4.4, roll: 0.18, lean: 0 },
+};
+
+function buildKart(mainColor, helmetColor, type) {
+  const spec = MODEL_SPECS[type] || MODEL_SPECS.car;
   const root = new THREE.Group();
   const body = new THREE.Group(); root.add(body);
-  const parts = [];
+  const wheels = [], steerPivots = [];
   const box = (w, h, d, x, y, z, color, parent = body) => {
     const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), lambert(color));
-    m.position.set(x, y, z); m.castShadow = true; parent.add(m); parts.push(m); return m;
+    m.position.set(x, y, z); m.castShadow = true; parent.add(m); return m;
   };
-  const MAIN = mainColor, DARK = 0x22252c, GREY = 0x8a8f99;
-  box(1.6, 0.35, 2.6, 0, 0.45, 0, MAIN);            // şasi
-  box(1.2, 0.3, 0.8, 0, 0.45, 1.6, MAIN);           // burun
-  box(1.9, 0.22, 0.3, 0, 0.35, 2.05, DARK);         // ön tampon
-  box(0.35, 0.35, 1.4, 0.95, 0.45, -0.1, 0xffd23f); // yan kasalar
-  box(0.35, 0.35, 1.4, -0.95, 0.45, -0.1, 0xffd23f);
-  box(0.9, 0.6, 0.45, 0, 0.85, -0.75, DARK);        // koltuk
-  box(0.7, 0.55, 0.5, 0, 0.95, -0.35, 0xf0f0f0);    // sürücü gövde
-  box(0.6, 0.55, 0.6, 0, 1.5, -0.35, helmetColor);  // kask
-  box(0.5, 0.2, 0.06, 0, 1.52, -0.04, DARK);        // vizör
-  box(0.55, 0.08, 0.08, 0, 1.0, 0.3, DARK);         // direksiyon
-  box(0.8, 0.4, 0.5, 0, 0.75, -1.2, GREY);          // motor
-  box(0.12, 0.5, 0.12, 0.6, 0.95, -1.35, DARK);     // kanat ayakları
-  box(0.12, 0.5, 0.12, -0.6, 0.95, -1.35, DARK);
-  box(1.8, 0.08, 0.45, 0, 1.22, -1.4, MAIN);        // arka kanat
-  box(0.16, 0.16, 0.4, 0.25, 0.75, -1.5, GREY);     // egzozlar
-  box(0.16, 0.16, 0.4, -0.25, 0.75, -1.5, GREY);
-
-  const wheels = [];
-  const steerPivots = [];
-  for (const [x, z, front] of [[0.95, 1.05, true], [-0.95, 1.05, true], [0.95, -0.95, false], [-0.95, -0.95, false]]) {
-    const pivot = new THREE.Group(); pivot.position.set(x, front ? 0.3 : 0.35, z); root.add(pivot);
-    const r = front ? 0.6 : 0.7;
-    const w = new THREE.Mesh(new THREE.BoxGeometry(front ? 0.35 : 0.45, r, r), lambert(0x15161a));
-    const hub = new THREE.Mesh(new THREE.BoxGeometry(0.06, r * 0.45, r * 0.45), lambert(0xcfd3da));
-    hub.position.x = Math.sign(x) * (front ? 0.19 : 0.24);
-    w.add(hub); w.castShadow = true; pivot.add(w);
+  // hubSide: jant kapağının baktığı yönler
+  const wheel = (parent, x, y, z, width, r, front, hubSides) => {
+    const pivot = new THREE.Group(); pivot.position.set(x, y, z); parent.add(pivot);
+    const w = box(width, r, r, 0, 0, 0, 0x15161a, pivot);
+    for (const side of hubSides) box(0.06, r * 0.45, r * 0.45, side * (width / 2 + 0.015), 0, 0, 0xcfd3da, w);
     wheels.push(w); if (front) steerPivots.push(pivot);
+  };
+  const MAIN = mainColor, DARK = 0x22252c, GREY = 0x8a8f99, SUIT = 0xf0f0f0, GLASS = 0x9fd6ff;
+
+  if (type === 'moto') {
+    box(0.4, 0.3, 1.6, 0, 0.65, 0, MAIN);             // şasi
+    box(0.55, 0.4, 0.7, 0, 0.95, 0.2, MAIN);          // depo
+    box(0.45, 0.45, 0.35, 0, 1.0, 0.85, MAIN);        // ön kaporta
+    box(0.3, 0.18, 0.08, 0, 1.05, 1.06, 0xfff2b0);    // far
+    box(0.42, 0.18, 0.8, 0, 0.9, -0.55, DARK);        // sele
+    box(0.35, 0.22, 0.45, 0, 0.98, -1.05, MAIN);      // kuyruk
+    box(0.5, 0.35, 0.6, 0, 0.5, 0.1, GREY);           // motor
+    box(0.16, 0.16, 0.9, 0.22, 0.62, -0.95, GREY);    // egzoz
+    box(0.12, 0.7, 0.12, 0, 0.75, 1.05, DARK);        // ön çatal
+    box(1.0, 0.09, 0.09, 0, 1.32, 0.7, DARK);         // gidon
+    box(0.55, 0.65, 0.4, 0, 1.4, -0.3, SUIT).rotation.x = 0.35;  // sürücü gövde
+    box(0.14, 0.14, 0.75, 0.34, 1.45, 0.2, SUIT);     // kollar
+    box(0.14, 0.14, 0.75, -0.34, 1.45, 0.2, SUIT);
+    box(0.18, 0.55, 0.25, 0.3, 0.85, -0.15, DARK);    // bacaklar
+    box(0.18, 0.55, 0.25, -0.3, 0.85, -0.15, DARK);
+    box(0.52, 0.5, 0.55, 0, 1.97, -0.05, helmetColor);// kask
+    box(0.44, 0.18, 0.06, 0, 1.98, 0.25, DARK);       // vizör
+    wheel(body, 0, 0.45, 1.2, 0.28, 0.9, true, [1, -1]);   // tekerlekler gövdeyle birlikte yatar
+    wheel(body, 0, 0.45, -1.05, 0.36, 0.9, false, [1, -1]);
+  } else if (type === 'truck') {
+    box(2.3, 0.35, 5.0, 0, 0.75, 0, DARK);            // şasi
+    box(2.5, 1.6, 1.6, 0, 1.75, 1.5, MAIN);           // kabin
+    box(2.1, 0.65, 0.08, 0, 2.1, 2.31, GLASS);        // ön cam
+    box(0.08, 0.55, 0.8, 1.26, 2.1, 1.6, GLASS);      // yan camlar
+    box(0.08, 0.55, 0.8, -1.26, 2.1, 1.6, GLASS);
+    box(2.6, 0.4, 0.35, 0, 0.8, 2.5, GREY);           // ön tampon
+    box(0.35, 0.22, 0.06, 0.85, 1.2, 2.33, 0xfff2b0); // farlar
+    box(0.35, 0.22, 0.06, -0.85, 1.2, 2.33, 0xfff2b0);
+    box(0.6, 0.35, 0.6, 0, 2.72, 1.5, helmetColor);   // tepe lambası (kendi aracını ayırt etmek için)
+    box(2.5, 1.35, 3.0, 0, 1.65, -0.95, 0xd9dde4);    // kasa
+    box(2.54, 0.35, 3.04, 0, 1.65, -0.95, MAIN);      // kasa şeridi
+    box(0.22, 1.5, 0.22, 1.05, 2.4, 0.62, GREY);      // egzoz boruları
+    box(0.22, 1.5, 0.22, -1.05, 2.4, 0.62, GREY);
+    box(0.3, 0.25, 0.1, 0.85, 0.75, -2.52, 0xff3b30); // stop lambaları
+    box(0.3, 0.25, 0.1, -0.85, 0.75, -2.52, 0xff3b30);
+    for (const [z, front] of [[1.6, true], [-0.7, false], [-1.85, false]]) {
+      for (const side of [1, -1]) wheel(root, side * 1.3, 0.5, z, 0.5, 1.0, front, [side]);
+    }
+  } else {
+    box(1.6, 0.35, 2.6, 0, 0.45, 0, MAIN);            // şasi
+    box(1.2, 0.3, 0.8, 0, 0.45, 1.6, MAIN);           // burun
+    box(1.9, 0.22, 0.3, 0, 0.35, 2.05, DARK);         // ön tampon
+    box(0.35, 0.35, 1.4, 0.95, 0.45, -0.1, 0xffd23f); // yan kasalar
+    box(0.35, 0.35, 1.4, -0.95, 0.45, -0.1, 0xffd23f);
+    box(0.9, 0.6, 0.45, 0, 0.85, -0.75, DARK);        // koltuk
+    box(0.7, 0.55, 0.5, 0, 0.95, -0.35, SUIT);        // sürücü gövde
+    box(0.6, 0.55, 0.6, 0, 1.5, -0.35, helmetColor);  // kask
+    box(0.5, 0.2, 0.06, 0, 1.52, -0.04, DARK);        // vizör
+    box(0.55, 0.08, 0.08, 0, 1.0, 0.3, DARK);         // direksiyon
+    box(0.8, 0.4, 0.5, 0, 0.75, -1.2, GREY);          // motor
+    box(0.12, 0.5, 0.12, 0.6, 0.95, -1.35, DARK);     // kanat ayakları
+    box(0.12, 0.5, 0.12, -0.6, 0.95, -1.35, DARK);
+    box(1.8, 0.08, 0.45, 0, 1.22, -1.4, MAIN);        // arka kanat
+    box(0.16, 0.16, 0.4, 0.25, 0.75, -1.5, GREY);     // egzozlar
+    box(0.16, 0.16, 0.4, -0.25, 0.75, -1.5, GREY);
+    for (const [x, z, front] of [[0.95, 1.05, true], [-0.95, 1.05, true], [0.95, -0.95, false], [-0.95, -0.95, false]]) {
+      wheel(root, x, front ? 0.3 : 0.35, z, front ? 0.35 : 0.45, front ? 0.6 : 0.7, front, [Math.sign(x)]);
+    }
   }
 
   // turbo alevi
   const flameMat = new THREE.MeshBasicMaterial({ color: 0xff8a1f, transparent: true, opacity: 0.9 });
-  const flames = [];
-  for (const x of [0.25, -0.25]) {
+  const flames = spec.flameX.map(x => {
     const f = new THREE.Mesh(new THREE.ConeGeometry(0.16, 1, 6), flameMat);
     f.rotation.x = -Math.PI / 2; // uç geriye
-    f.position.set(x, 0.75, -1.7);
-    body.add(f); flames.push(f);
-  }
+    f.position.set(x, spec.flameY, spec.flameZ);
+    body.add(f); return f;
+  });
   // drift kıvılcımları
   const sparkMat = new THREE.MeshBasicMaterial({ color: 0xffe08a, transparent: true, opacity: 0.95 });
-  const sparks = [];
-  for (const x of [0.95, -0.95]) {
-    const s = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.3, 0.3), sparkMat);
-    s.position.set(x, 0.15, -1.45);
-    root.add(s); sparks.push(s);
-  }
-  return { root, body, wheels, steerPivots, flames, flameMat, sparks, sparkMat };
+  const sparks = spec.sparks.map(([x, z]) => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.3, 0.3), sparkMat);
+    m.position.set(x, 0.15, z);
+    root.add(m); return m;
+  });
+  return { root, body, wheels, steerPivots, flames, flameMat, sparks, sparkMat, spec };
 }
 /* ===================== duman (motor patlaması) ===================== */
 const smoke = [];
@@ -197,7 +244,7 @@ const enginePos = new THREE.Vector3();
 let smokeCursor = 0;
 function spawnSmoke(view, count, burst) {
   view.root.updateMatrixWorld();
-  view.root.localToWorld(enginePos.set(0, 1.0, -1.3));
+  view.root.localToWorld(enginePos.set(0, view.spec.engine[0], view.spec.engine[1]));
   for (let k = 0; k < count; k++) {
     const p = smoke[smokeCursor]; smokeCursor = (smokeCursor + 1) % smoke.length;
     const fire = burst && k < 5;
@@ -242,7 +289,7 @@ function snapshotCar(v, k) { const p = v.prev; p.x = k.x; p.z = k.z; p.heading =
 function setCars(cars, meId) {
   for (const v of views.values()) disposeView(v);
   views = new Map(cars.map(car => {
-    const v = buildKart(car.color, car.id === meId ? 0xff5a3c : 0xf4f4f4);
+    const v = buildKart(car.color, car.id === meId ? 0xff5a3c : 0xf4f4f4, car.kart.vehicle);
     v.steerVis = 0; v.smokeAcc = 0;
     v.prev = {}; snapshotCar(v, car.kart);
     scene.add(v.root);
@@ -262,7 +309,11 @@ function renderKart(v, kart, steer, alpha, dt, offset) {
 
   v.root.position.set(x, 0, z);
   v.root.rotation.y = heading;
-  v.body.rotation.z = lerp(v.body.rotation.z, clamp(-kart.slip * 0.35, -0.18, 0.18), 1 - Math.exp(-10 * dt));
+  const spec = v.spec;
+  // araba/kamyon kayarken dışa, motosiklet virajın içine yatar
+  const tilt = spec.lean ? -v.steerVis * spec.lean * clamp(Math.abs(kart.speed) / 20, 0, 1)
+    : clamp(-kart.slip * spec.roll, -0.18, 0.18);
+  v.body.rotation.z = lerp(v.body.rotation.z, tilt, 1 - Math.exp(-10 * dt));
   // patlamış motor titrer ve tüter
   const sputter = isStalled(kart);
   v.body.position.set(sputter ? (Math.random() - 0.5) * 0.06 : 0, sputter ? Math.random() * 0.04 : 0, 0);
@@ -270,7 +321,7 @@ function renderKart(v, kart, steer, alpha, dt, offset) {
     v.smokeAcc += dt * 10;
     while (v.smokeAcc >= 1) { spawnSmoke(v, 1, false); v.smokeAcc -= 1; }
   }
-  for (const w of v.wheels) w.rotation.x += kart.speed * dt / 0.32;
+  for (const w of v.wheels) w.rotation.x += kart.speed * dt / spec.wheelRadius;
   v.steerVis = lerp(v.steerVis, (kart.drifting ? kart.driftDir * 0.5 : steer * 0.4), 1 - Math.exp(-12 * dt));
   for (const p of v.steerPivots) p.rotation.y = v.steerVis;
 
@@ -279,7 +330,7 @@ function renderKart(v, kart, steer, alpha, dt, offset) {
     f.visible = kart.boostExtra > 0.005;
     const flick = 0.8 + Math.random() * 0.4;
     f.scale.set(1 + boostVis * 0.6, 0.4 + boostVis * 1.6 * flick, 1 + boostVis * 0.6);
-    f.position.z = -1.7 - f.scale.y * 0.5;
+    f.position.z = spec.flameZ - f.scale.y * 0.5;
   }
   v.flameMat.color.set(kart.bigActive ? 0xff7a1a : 0x6cc8ff);
 
@@ -316,7 +367,7 @@ function render({ cars, me, alpha, dt, steer, maxSpeed, offset }) {
   if (!cam.inited) { cam.yaw = targetYaw; }
   cam.yaw += angDiff(targetYaw, cam.yaw) * (1 - Math.exp(-5 * dt));
   const speedN = clamp(Math.abs(kart.speed) / maxSpeed, 0, 1.6);
-  const dist = 7 + speedN * 1.2, height = 3.1;
+  const dist = mine.v.spec.camDist + speedN * 1.2, height = mine.v.spec.camHeight;
   tmpV.set(x - Math.sin(cam.yaw) * dist, height, z - Math.cos(cam.yaw) * dist);
   if (!cam.inited) { camera.position.copy(tmpV); cam.inited = true; }
   camera.position.lerp(tmpV, 1 - Math.exp(-12 * dt));

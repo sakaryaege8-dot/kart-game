@@ -24,8 +24,8 @@ const F = {
   miniAccelMul: 1.8, bigAccelMul: 3.5,
   boostFade: 0.3,            // turbo bitince ek hız oranı saniyede bu kadar azalır (yumuşak dönüş)
   offroadSpeedFrac: 0.45, offroadDecel: 22, overspeedDecel: 8,
-  wallBounce: 0.3, kartRadius: 1.0,
-  bumpRadius: 1.35, bumpBounce: 0.5,   // araba-araba çarpışması
+  wallBounce: 0.3,
+  bumpBounce: 0.5,           // araba-araba çarpışması (yarıçap ve ağırlık: VEHICLES)
 };
 
 // Start geri sayımı. Pencereler saniye cinsinden, "3" görünmeye başladığı andan itibaren ölçülür.
@@ -177,12 +177,33 @@ function createTrack(pts, { roadHalf, wallDist }) {
 }
 
 /* =====================================================================
+   ARAÇLAR — tüm araç farkları yalnızca bu tabloda. Çarpanlar arabaya (= 1) göredir.
+   tank: turbo deposu (turbo ne kadar sürer), weight: çarpışma ağırlığı,
+   radius / wallRadius: araba-araba ve duvar çarpışma yarıçapı, pitch: motor sesi tonu
+   ===================================================================== */
+const VEHICLES = {
+  moto:  { name: 'Motosiklet', speed: 1.03, turn: 1.15, tank: 0.7,  boost: 0.85, weight: 0.65, radius: 1.05, wallRadius: 0.75, pitch: 1.45 },
+  car:   { name: 'Araba',      speed: 1,    turn: 1,    tank: 1,    boost: 1,   weight: 1,    radius: 1.35, wallRadius: 1.0,  pitch: 1 },
+  truck: { name: 'Kamyon',     speed: 0.97, turn: 0.88, tank: 1.45, boost: 1.4, weight: 1.7,  radius: 1.7,  wallRadius: 1.3,  pitch: 0.65 },
+};
+const cleanVehicle = type => Object.hasOwn(VEHICLES, type) ? type : 'car';
+const vehicleOf = type => VEHICLES[cleanVehicle(type)];
+// sürüş ayarlarını araca göre türetir
+function vehicleCfg(cfg, type) {
+  const v = vehicleOf(type);
+  return {
+    maxSpeed: cfg.maxSpeed * v.speed, turnRate: cfg.turnRate * v.turn, driftSlip: cfg.driftSlip,
+    boostPower: cfg.boostPower * v.boost, barFillRate: cfg.barFillRate, tank: v.tank,
+  };
+}
+
+/* =====================================================================
    SIM — kart durumu düz veri; stepKart(state, input, dt, track, cfg)
    DOM / Three.js kullanmaz → ileride Node.js sunucusunda aynen çalışabilir.
    input: { throttle: bool, brake: bool, steer: -1..1 (+ = sol), drift: bool, turbo: bool }
    ===================================================================== */
-function createKartState(track, slot) {
-  const s = {};
+function createKartState(track, slot, vehicle) {
+  const s = { vehicle: cleanVehicle(vehicle) }; // araç türü sıfırlamada korunur
   resetKart(s, track, slot);
   return s;
 }
@@ -204,7 +225,8 @@ function resetKart(s, track, slot) {
   });
 }
 
-function stepKart(s, inp, dt, track, cfg) {
+function stepKart(s, inp, dt, track, baseCfg) {
+  const cfg = vehicleCfg(baseCfg, s.vehicle);
   const events = [];
   const turboPressed = inp.turbo && !s.prevTurbo;
   s.prevTurbo = inp.turbo;
@@ -291,7 +313,7 @@ function stepKart(s, inp, dt, track, cfg) {
   if (s.bigActive) {
     if (!inp.turbo) s.bigActive = false;
     else {
-      s.bar -= F.bigDrain * dt;
+      s.bar -= F.bigDrain / cfg.tank * dt;
       if (s.bar <= 0) { s.bar = 0; s.bigActive = false; }
     }
   }
@@ -340,7 +362,7 @@ function stepKart(s, inp, dt, track, cfg) {
   // ---- duvar ----
   const c = track.query(s.x, s.z, s.trackIdx);
   s.trackIdx = c.idx;
-  const limit = track.wallDist - F.kartRadius;
+  const limit = track.wallDist - vehicleOf(s.vehicle).wallRadius;
   if (Math.abs(c.d) > limit) {
     const sg = Math.sign(c.d), ox = c.nx * sg, oz = c.nz * sg;
     const pen = Math.abs(c.d) - limit;
@@ -475,7 +497,8 @@ function bendAhead(track, i, from, to) {
   return sum;
 }
 
-function botInput(bot, kart, track, cfg, dt, others) {
+function botInput(bot, kart, track, baseCfg, dt, others) {
+  const cfg = vehicleCfg(baseCfg, kart.vehicle);
   const inp = { throttle: false, brake: false, steer: 0, drift: false, turbo: false };
   if (kart.startClock < goTime()) { inp.throttle = kart.startClock >= bot.startPress; return inp; }
   if (kart.stallTimer > 0) return inp;
@@ -581,20 +604,28 @@ const DRIVERS = [
   { name: 'Turkuaz', color: 0x1fc8c0 },
 ];
 
-// humanNames: insan sürücülerin adları (id 0'dan başlar); kalan yerlere botCount kadar bot
-function makeRoster(humanNames, botCount) {
-  const roster = humanNames.slice(0, DRIVERS.length).map((name, id) => ({ id, name, color: DRIVERS[id].color, human: true }));
+// humans: insan sürücüler (ad ya da { name, vehicle }; id 0'dan başlar); kalan yerlere botCount kadar bot.
+// botSeed verilirse botlara karışık araç atanır, verilmezse hepsi araba kullanır.
+function makeRoster(humans, botCount, botSeed) {
+  const roster = humans.slice(0, DRIVERS.length).map((h, id) => {
+    const { name, vehicle } = typeof h === 'string' ? { name: h } : h;
+    return { id, name, color: DRIVERS[id].color, human: true, vehicle: cleanVehicle(vehicle) };
+  });
   const bots = clamp(botCount, 0, DRIVERS.length - roster.length);
+  const types = Object.keys(VEHICLES);
+  const rnd = botSeed === undefined ? null : seededRandom(botSeed * 31 + 7);
+  if (rnd) { rnd(); rnd(); rnd(); }
   for (let k = 0; k < bots; k++) {
     const id = roster.length;
-    roster.push({ id, name: DRIVERS[id].name, color: DRIVERS[id].color, human: false });
+    const vehicle = rnd ? types[Math.floor(rnd() * types.length)] : 'car';
+    roster.push({ id, name: DRIVERS[id].name, color: DRIVERS[id].color, human: false, vehicle });
   }
   return roster;
 }
 
 function createWorld(track, roster, seed = 1) {
   const cars = roster.map(r => {
-    const kart = createKartState(track);
+    const kart = createKartState(track, undefined, r.vehicle);
     return { id: r.id, name: r.name, color: r.color, human: r.human, kart, race: createRaceState(kart, track), bot: null };
   });
   const world = { cars, seed };
@@ -618,10 +649,9 @@ function resetWorld(world, track, seed) {
 // daire çarpışması: arabaları ayırır ve hız alışverişi yapar. Mini turboyu iptal etmez (yalnızca duvar eder).
 function collideKarts(karts, track) {
   const hits = [];
-  const min = F.bumpRadius * 2, limit = track.wallDist - F.kartRadius;
   const keepInside = k => {
     const q = track.query(k.x, k.z, k.trackIdx);
-    const over = Math.abs(q.d) - limit;
+    const over = Math.abs(q.d) - (track.wallDist - vehicleOf(k.vehicle).wallRadius);
     if (over > 0) { k.x -= q.nx * Math.sign(q.d) * over; k.z -= q.nz * Math.sign(q.d) * over; }
   };
   const setVelocity = (k, vx, vz) => {
@@ -632,20 +662,24 @@ function collideKarts(karts, track) {
   };
   for (let i = 0; i < karts.length; i++) for (let j = i + 1; j < karts.length; j++) {
     const a = karts[i], b = karts[j];
+    const va = vehicleOf(a.vehicle), vb = vehicleOf(b.vehicle);
+    const min = va.radius + vb.radius, total = va.weight + vb.weight;
     let dx = b.x - a.x, dz = b.z - a.z;
     let d = Math.hypot(dx, dz);
     if (d >= min) continue;
     if (d < 1e-4) { dx = Math.cos(a.heading); dz = -Math.sin(a.heading); d = 1; }
-    const nx = dx / d, nz = dz / d, push = (min - Math.min(d, min)) / 2;
-    a.x -= nx * push; a.z -= nz * push; b.x += nx * push; b.z += nz * push;
+    // hafif araç daha çok itilir
+    const nx = dx / d, nz = dz / d, overlap = min - Math.min(d, min);
+    const pushA = overlap * (vb.weight / total), pushB = overlap * (va.weight / total);
+    a.x -= nx * pushA; a.z -= nz * pushA; b.x += nx * pushB; b.z += nz * pushB;
     keepInside(a); keepInside(b);
     const avx = Math.sin(a.moveDir) * a.speed, avz = Math.cos(a.moveDir) * a.speed;
     const bvx = Math.sin(b.moveDir) * b.speed, bvz = Math.cos(b.moveDir) * b.speed;
     const vn = (bvx - avx) * nx + (bvz - avz) * nz;
     if (vn >= 0) continue; // zaten uzaklaşıyorlar
-    const imp = -(1 + F.bumpBounce) * vn / 2;
-    setVelocity(a, avx - nx * imp, avz - nz * imp);
-    setVelocity(b, bvx + nx * imp, bvz + nz * imp);
+    const imp = -(1 + F.bumpBounce) * vn / (1 / va.weight + 1 / vb.weight);
+    setVelocity(a, avx - nx * imp / va.weight, avz - nz * imp / va.weight);
+    setVelocity(b, bvx + nx * imp / vb.weight, bvz + nz * imp / vb.weight);
     if (-vn > 1.5) hits.push({ i, j, strength: -vn });
   }
   return hits;
@@ -696,6 +730,7 @@ const encodeInput = i => (i.throttle ? 1 : 0) | (i.brake ? 2 : 0) | (i.steer > 0
 const decodeInput = b => ({ throttle: !!(b & 1), brake: !!(b & 2), steer: (b & 4 ? 1 : 0) - (b & 8 ? 1 : 0), drift: !!(b & 16), turbo: !!(b & 32) });
 
 export {
+  VEHICLES, vehicleOf, cleanVehicle, vehicleCfg,
   encodeInput, decodeInput,
   TUNABLES, F, START, goTime, defaultTuning, TAU, clamp, lerp, angDiff,
   TRACK_VERSION, roundedPath, createTrack, createDefaultTrack,

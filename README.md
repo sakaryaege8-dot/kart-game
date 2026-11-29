@@ -30,6 +30,18 @@ Sonra `http://localhost:5173` adresini aç. Aynı ağdaki cihazlar, sunucunun ya
 
 Geri sayımda "2" sırasında gaza basıp GO'ya kadar tutarsan süper kalkış, "3" sırasında basarsan motor patlar.
 
+## Araçlar
+
+| | Motosiklet | Araba | Kamyon |
+|---|---|---|---|
+| Azami hız | biraz hızlı | dengeli | biraz yavaş |
+| Turbo deposu | küçük | normal | büyük |
+| Turbo gücü | düşük | normal | yüksek |
+| Dönüş | çevik | normal | hantal |
+| Çarpışma | savrulur | normal | iter |
+
+Değerler `shared/sim.js` içindeki `VEHICLES` tablosunda.
+
 ## Yapı
 
 | Klasör | İçerik |

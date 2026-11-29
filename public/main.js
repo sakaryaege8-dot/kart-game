@@ -2,6 +2,7 @@
 import {
   TUNABLES, F, START, goTime, defaultTuning, clamp, TRACK_VERSION, createDefaultTrack,
   RACE, BOTS, makeRoster, createWorld, resetWorld, stepWorld, standings, NEUTRAL_INPUT,
+  VEHICLES, cleanVehicle, vehicleCfg,
 } from '/shared/sim.js';
 import { createAudio, isStalled } from './audio.js';
 import { createRenderer } from './render.js';
@@ -37,10 +38,13 @@ const soloCfg = loadTuning();
 const saveTuning = () => store.set(STORAGE_KEY, JSON.stringify(soloCfg));
 const isTuningModified = () => Object.entries(TUNABLES).some(([k, t]) => Math.abs(soloCfg[k] - t.def) > 1e-9);
 
+/* ===================== araç seçimi ===================== */
+let myVehicle = cleanVehicle(store.get('kartProto.vehicle'));
+
 /* ===================== tek başına oturum (yerel simülasyon) ===================== */
 let soloSeed = 1 + Math.floor(Math.random() * 100000);
 function createSoloSession(running) {
-  const world = createWorld(track, makeRoster(['Sen'], BOTS.count), soloSeed);
+  const world = createWorld(track, makeRoster([{ name: 'Sen', vehicle: myVehicle }], BOTS.count, soloSeed), soloSeed);
   const me = world.cars[0];
   let acc = 0;
   return {
@@ -66,6 +70,11 @@ let session = null;
 function useSession(next) {
   session = next;
   view.setCars(session.world.cars, session.me.id);
+  const type = session.me.kart.vehicle;
+  record = loadRecord(type);
+  // turbo barının genişliği deponun büyüklüğünü gösterir
+  barEl.style.width = Math.round(VEHICLES[type].tank / MAX_TANK * 100) + '%';
+  setText(el('vehicleName'), VEHICLES[type].name.toLocaleUpperCase('tr'));
   newRecordThisRace = false;
   resultsEl.hidden = true;
   standingsHtml = '';
@@ -129,6 +138,35 @@ function goMenu(message) {
   setMenuError(message);
 }
 
+function pickVehicle(type) {
+  myVehicle = cleanVehicle(type);
+  store.set('kartProto.vehicle', myVehicle);
+  showVehicle();
+  if (socket && room) socket.emit('setVehicle', myVehicle);
+  if (screen !== 'game') useSession(createSoloSession(false)); // arkadaki önizleme
+}
+function showVehicle() {
+  for (const b of document.querySelectorAll('.vehicle')) b.setAttribute('aria-pressed', String(b.dataset.type === myVehicle));
+}
+const MAX_TANK = Math.max(...Object.values(VEHICLES).map(v => v.tank));
+{
+  // özellik çubukları VEHICLES tablosundan hesaplanır
+  const stats = [['Hız', v => v.speed], ['Turbo', v => v.tank * v.boost], ['Dönüş', v => v.turn], ['Ağırlık', v => v.weight]];
+  const max = stats.map(([, f]) => Math.max(...Object.values(VEHICLES).map(f)));
+  const min = stats.map(([, f]) => Math.min(...Object.values(VEHICLES).map(f)));
+  for (const box of document.querySelectorAll('.vehicles')) {
+    box.innerHTML = Object.entries(VEHICLES).map(([type, v]) =>
+      `<button type="button" class="vehicle" data-type="${type}"><b>${v.name}</b>` +
+      stats.map(([label, f], i) => `<span>${label}<i><u style="width:${Math.round(30 + 70 * (f(v) - min[i]) / (max[i] - min[i]))}%"></u></i></span>`).join('') +
+      '</button>').join('');
+    box.addEventListener('click', e => {
+      const button = e.target.closest('.vehicle');
+      if (button) { button.blur(); pickVehicle(button.dataset.type); }
+    });
+  }
+  showVehicle();
+}
+
 function startSolo() {
   audio.unlock();
   if (socket && room) socket.emit('leave');
@@ -189,7 +227,7 @@ async function enterRoom(event, data) {
   store.set('kartProto.name', nameInput.value.trim());
   try { await connect(); }
   catch (e) { setMenuError('Sunucuya bağlanılamadı. Oyun "npm start" ile açık mı?'); return; }
-  socket.timeout(5000).emit(event, data, (err, reply) => {
+  socket.timeout(5000).emit(event, { ...data, vehicle: myVehicle }, (err, reply) => {
     if (err) setMenuError('Sunucu yanıt vermedi.');
     else if (!reply.ok) setMenuError(reply.error);
   });
@@ -201,7 +239,7 @@ function onRoom(next) {
   const host = room.hostId === room.youId;
   el('roomCode').textContent = room.code;
   el('playerList').innerHTML = room.players.map(p =>
-    `<li><span>${esc(p.name)}${p.id === room.youId ? ' (sen)' : ''}</span><small>${p.id === room.hostId ? 'oda sahibi' : ''}${p.racing ? ' yarışta' : ''}</small></li>`).join('');
+    `<li><span>${esc(p.name)}${p.id === room.youId ? ' (sen)' : ''}</span><small>${VEHICLES[cleanVehicle(p.vehicle)].name} ${p.id === room.hostId ? 'oda sahibi' : ''}${p.racing ? ' yarışta' : ''}</small></li>`).join('');
   el('botsBox').checked = room.bots;
   el('botsBox').disabled = !host || room.state === 'racing';
   el('startBtn').hidden = !host;
@@ -283,8 +321,10 @@ volInput.addEventListener('change', () => volInput.blur());
 showVolume();
 
 /* ===================== süreler, rekor, sonuç ekranı ===================== */
-const RECORD_KEY = 'kartProto.bestLap.track' + TRACK_VERSION;
-let record = (() => { const v = parseFloat(store.get(RECORD_KEY)); return Number.isFinite(v) && v > 0 ? v : null; })();
+// en iyi tur her araç için ayrı; araba eski anahtarı kullanır (mevcut rekor korunur)
+const recordKey = type => 'kartProto.bestLap.track' + TRACK_VERSION + (type === 'car' ? '' : '.' + type);
+function loadRecord(type) { const v = parseFloat(store.get(recordKey(type))); return Number.isFinite(v) && v > 0 ? v : null; }
+let record = null;
 let newRecordThisRace = false;
 function fmtTime(sec) {
   const cs = Math.max(0, Math.floor(sec * 100));
@@ -297,7 +337,7 @@ let standingsHtml = '';
 function updateStandingsTable() {
   const html = session.order().map((c, i) => {
     const time = c.race.phase === 'finished' ? fmtTime(c.race.total) : session.ended ? 'bitiremedi' : 'yarışıyor';
-    return `<tr class="${c === session.me ? 'me' : ''}"><td>${i + 1}. <i style="background:${hex(c.color)}"></i>${esc(c.name)}</td><td>${time}</td></tr>`;
+    return `<tr class="${c === session.me ? 'me' : ''}"><td>${i + 1}. <i style="background:${hex(c.color)}"></i>${esc(c.name)} <small>${VEHICLES[c.kart.vehicle].name}</small></td><td>${time}</td></tr>`;
   }).join('');
   if (html !== standingsHtml) { standingsHtml = html; el('standTable').innerHTML = html; }
 }
@@ -342,7 +382,7 @@ function handleRaceEvent(ev) {
     let msg = `tur ${ev.number}: ${fmtTime(ev.time)}`;
     if (!ev.eligible) msg += '<small>ayarlar değişik, rekor sayılmaz</small>';
     else if (record === null || ev.time < record) {
-      record = ev.time; store.set(RECORD_KEY, String(record)); newRecordThisRace = true;
+      record = ev.time; store.set(recordKey(session.me.kart.vehicle), String(record)); newRecordThisRace = true;
       msg += '<small>yeni rekor!</small>';
     }
     if (ev.number === RACE.laps - 1) msg += '<small>SON TUR</small>';
@@ -472,7 +512,7 @@ function frame(now) {
   handleEvents(session.update(dt, input, view.snapshot));
   view.render({
     cars: session.world.cars, me: session.me, alpha: session.alpha, dt,
-    steer: input.steer, maxSpeed: session.cfg.maxSpeed, offset: session.offset,
+    steer: input.steer, maxSpeed: vehicleCfg(session.cfg, session.me.kart.vehicle).maxSpeed, offset: session.offset,
   });
   updateHud(dt);
   audio.update(session.world.cars, session.me, input, screen === 'game' && session.running);

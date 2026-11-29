@@ -1,4 +1,4 @@
-import { F, goTime, clamp } from '/shared/sim.js';
+import { F, goTime, clamp, vehicleOf } from '/shared/sim.js';
 
 export const isStalled = k => k.startResult === 'blown' && (k.startClock < goTime() || k.stallTimer > 0);
 
@@ -105,6 +105,7 @@ export function createAudio() {
         const gear = (Math.min(speedN, 0.999) * 3) % 1;       // vites hissi
         let f = 48 + speedN * 70 + gear * 35 + v.k.boostExtra * 60 + i * 4;
         if (v.k.startClock < goTime() && v.gas) f = 120;      // geri sayımda gaz
+        f *= vehicleOf(v.k.vehicle).pitch;
         let vol = v.vol * (v.gas || speedN > 0.3 ? 1 : 0.6);
         if (isStalled(v.k)) { f = 38; vol *= Math.random() < 0.5 ? 1 : 0.15; }
         smooth(e.a.frequency, f); smooth(e.b.frequency, f * 0.5);
