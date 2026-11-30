@@ -7,6 +7,7 @@ import { toon, bake, outlineMaterial } from './toon.js';
 import { plantCandy } from './candy.js';
 import { plantIce } from './ice.js';
 import { plantVolcano, createCrater } from './volcano.js';
+import { plantToys, buildRoom } from './toys.js';
 
 const TAU = Math.PI * 2;
 const DARK = 0x2b3050, WHITE = 0xffffff, RED = 0xff4d5e, YELLOW = 0xffd23f, BLUE = 0x2f8cff, WOOD = 0xa8693a;
@@ -268,6 +269,8 @@ export function createScenery(scene, track, theme) {
       plantIce({ part, cylinder, scatter, places, tall });
     } else if (track.theme === 'volcano') {
       plantVolcano({ part, cylinder, scatter, places, tall });
+    } else if (track.theme === 'toy') {
+      plantToys({ part, cylinder, scatter, places, tall });
     } else {
     for (const leaf of [0x2fae55, 0x7fd038]) {
       scatter([cylinder(0.4, 0.55, 2.8, 0, 1.4, 0, WOOD, 8),
@@ -298,8 +301,9 @@ export function createScenery(scene, track, theme) {
     flower.count = k; scene.add(flower);
   }
 
-  /* ---- ufuktaki tepeler ve karlı dağlar ---- */
-  {
+  /* ---- ufuktaki tepeler ve karlı dağlar (oda içindeki haritada yerine duvarlar) ---- */
+  if (theme.indoors) buildRoom(scene, cx, cz, reach);
+  else {
     const hill = new THREE.SphereGeometry(1, 24, 12, 0, TAU, 0, Math.PI / 2);
     const greens = theme.hills.map(color => toon(color));
     const rock = toon(theme.peak), snow = toon(theme.cap);

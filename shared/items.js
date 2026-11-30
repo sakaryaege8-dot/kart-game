@@ -244,8 +244,8 @@ function teleport(world, car, track, ctx, state) {
     if (Math.abs(i - from) < minSpan) continue;
     if ((track.sections || []).some(s => i > s.from - 35 && i < s.to + 10)) continue;
     // tuzakların içine ya da dibine ışınlama
-    if ([...(track.canes || []), ...(track.caramel || []), ...(track.gumballs || []), ...(track.geysers || []), ...(track.rocks || [])].some(o => Math.abs(o.i - i) < 30)) continue;
-    if ((track.snowballs || []).some(o => i > o.from - 10 && i < o.to + 10)) continue;
+    if ([...(track.canes || []), ...(track.caramel || []), ...(track.gumballs || []), ...(track.geysers || []), ...(track.rocks || []), ...(track.barriers || []), ...(track.dominoes || [])].some(o => Math.abs(o.i - i) < 30)) continue;
+    if ([...(track.snowballs || []), ...(track.tables || [])].some(o => i > o.from - 10 && i < o.to + 10)) continue;
     if (world.cars.some(c => c !== car && Math.hypot(c.kart.x - track.px[i], c.kart.z - track.pz[i]) < 9)) continue;
     target = i;
   }

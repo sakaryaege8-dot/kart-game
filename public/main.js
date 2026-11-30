@@ -480,6 +480,8 @@ function handleEvents(events) {
     if (ev.type === 'snow') view.snowBurst(ev.car);
     if (ev.type === 'snow' && ev.car === session.me.id) { flashText = 'kartopu çarptı!'; flashTimer = 1.1; view.shake(0.55); }
     if (ev.type === 'leap' && ev.car === session.me.id) { flashText = 'uçtun! turbo'; flashTimer = 0.9; }
+    if (ev.type === 'domino') view.snowBurst(ev.car);
+    if (ev.type === 'domino' && ev.car === session.me.id) { flashText = 'domino devrildi!'; flashTimer = 1.1; view.shake(0.6); }
     if (ev.type === 'rock') view.rockBurst(ev.car);
     if (ev.type === 'rock' && ev.car === session.me.id) { flashText = 'kaya çarptı!'; flashTimer = 1.1; view.shake(0.65); }
     if (ev.type === 'lava') view.lavaBurst(ev.car);
@@ -642,6 +644,20 @@ function drawMapBase() {
     const [x, y] = spot(track.px[spot_.i], track.pz[spot_.i]);
     g.beginPath(); g.moveTo(x - 4.5, y - 4.5); g.lineTo(x + 4.5, y + 4.5); g.moveTo(x + 4.5, y - 4.5); g.lineTo(x - 4.5, y + 4.5); g.stroke();
   }
+  for (const table of track.tables) { // slalom masaları ve ayakları
+    g.beginPath();
+    for (let i = table.from; i < table.to; i++) g[i > table.from ? 'lineTo' : 'moveTo'](...spot(track.px[i], track.pz[i]));
+    g.strokeStyle = '#c8925a'; g.lineWidth = track.roadHalf * 2 * k; g.stroke();
+    g.fillStyle = '#ffd23f';
+    for (const leg of table.legs) { g.beginPath(); g.arc(...spot(leg.x, leg.z), Math.max(2.5, leg.radius * k), 0, Math.PI * 2); g.fill(); }
+  }
+  for (const wall of track.barriers) { // küp duvarlar ve yaylar
+    g.strokeStyle = '#ff4d5e'; g.lineWidth = 5; g.beginPath(); g.moveTo(...spot(wall.ax, wall.az)); g.lineTo(...spot(wall.bx, wall.bz)); g.stroke();
+    g.fillStyle = '#3fcf6e';
+    for (const p of wall.springs) { g.beginPath(); g.arc(...spot(p.x, p.z), Math.max(3, p.radius * k), 0, Math.PI * 2); g.fill(); }
+  }
+  g.strokeStyle = '#ffffff'; g.lineWidth = 4; // dominolar
+  for (const o of track.dominoes) { g.beginPath(); g.moveTo(...spot(o.ax, o.az)); g.lineTo(...spot(o.bx, o.bz)); g.stroke(); }
   g.fillStyle = '#4ff2ff'; // hız pedleri
   for (const p of track.pads || []) { g.beginPath(); g.arc(mapView.ox + p.x * k, mapView.oz + p.z * k, 4.5, 0, Math.PI * 2); g.fill(); }
 }

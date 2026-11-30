@@ -38,4 +38,14 @@ export const THEMES = {
     hills: [0x4a2e36, 0x5c3840, 0x3c262e], peak: 0x4a323e, cap: 0xff6a1f,
     bounce: 0xb0503a, dust: 0xa98a86, embers: true,
   },
+  toy: {
+    banner: 'OYUNCAK ODASI',
+    sky: { top: 0xfff4dc, mid: 0xffeccb, low: 0xfff0d6, cloud: 0xffffff },   // tavan
+    ground: ['#d59a62', '#c6894f'],                      // parke
+    offroad: [0xf2a99a, 0xf8bcae], road: 0x5866a8, centerLine: 0xffe066, curb: [0xffffff, 0xff4d5e], wall: [0xffd23f, 0x3fcf6e],
+    gate: 0x9a6bff, roofs: [0xff4d5e, 0x2f8cff, 0x3fcf6e], steps: [0xc8925a, 0xdcab72],
+    flowers: [0xff4d5e, 0x2f8cff, 0xffd23f, 0x3fcf6e, 0x9a6bff],   // yere saçılmış boncuklar
+    hills: [], peak: 0, cap: 0, indoors: true,
+    bounce: 0xc9945a, dust: 0xe8c9a0,
+  },
 };

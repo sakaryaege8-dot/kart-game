@@ -9,7 +9,7 @@ const TARGET_MARGIN = 5;     // girdilerimiz sunucunun bu kadar tick önünde va
 const INTERP_TICKS = 6;      // diğer arabalar ~100 ms geriden gösterilir
 const SNAP_DISTANCE = 6;     // bundan büyük düzeltme yumuşatılmaz
 // bunlar kendi arabamız için tahminden gelir; sunucudaki kopyaları yok sayılır
-const PREDICTED_EVENTS = new Set(['pad', 'mini', 'big', 'startBoost', 'blowup', 'go', 'driftStart', 'wall', 'caramel', 'ice', 'gumball', 'snow', 'lava', 'rock', 'ramp', 'leap', 'bounce', 'land', 'fall', 'respawn']);
+const PREDICTED_EVENTS = new Set(['pad', 'mini', 'big', 'startBoost', 'blowup', 'go', 'driftStart', 'wall', 'caramel', 'ice', 'gumball', 'snow', 'lava', 'rock', 'domino', 'ramp', 'leap', 'spring', 'bounce', 'land', 'fall', 'respawn']);
 
 export function createOnlineSession({ track, start, rtt, send, onCorrection }) {
   const cfg = defaultTuning();
@@ -107,7 +107,7 @@ export function createOnlineSession({ track, start, rtt, send, onCorrection }) {
       reconcile(snap);
       for (const e of snap.ev) {
         const mine = e.car === me.id || e.other === me.id;
-        if (e.type.startsWith('item') || (e.type === 'bump' ? mine : e.car === me.id ? !PREDICTED_EVENTS.has(e.type) : e.type === 'blowup' || e.type === 'fall' || e.type === 'snow' || e.type === 'lava' || e.type === 'rock')) pendingEvents.push(e);
+        if (e.type.startsWith('item') || (e.type === 'bump' ? mine : e.car === me.id ? !PREDICTED_EVENTS.has(e.type) : e.type === 'blowup' || e.type === 'fall' || e.type === 'snow' || e.type === 'lava' || e.type === 'rock' || e.type === 'domino')) pendingEvents.push(e);
       }
     },
 

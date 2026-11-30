@@ -5,7 +5,7 @@ import { io } from 'socket.io-client';
 import { startServer } from '../server/index.js';
 import { createOnlineSession } from '../public/net.js';
 import {
-  MAPS, DEFAULT_MAP, cleanMap, createMapTrack, createDefaultTrack, defaultTuning, createWorld, makeRoster, stepWorld, MECH, ITEM, NEUTRAL_INPUT, JUMP, angDiff, createBot, TRAPS, gumballAt, goTime, botInput, VEHICLES, inIce, inLake, holeAt, edgeAt, snowballAt, geyserAt, rockAt, createKartState, stepKart,
+  MAPS, DEFAULT_MAP, cleanMap, createMapTrack, createDefaultTrack, defaultTuning, createWorld, makeRoster, stepWorld, MECH, ITEM, NEUTRAL_INPUT, JUMP, angDiff, createBot, TRAPS, gumballAt, goTime, botInput, VEHICLES, inIce, inLake, holeAt, edgeAt, snowballAt, geyserAt, rockAt, dominoAt, createKartState, stepKart,
 } from '../shared/sim.js';
 
 let passed = 0;
@@ -306,6 +306,127 @@ console.log('Düşen kayalar');
   ok(hits < laps * 0.35, 'botlar çoğunlukla kaçıyor');
 }
 
+console.log('Masa slalomu');
+{
+  const track = createMapTrack('toy'), n = track.n;
+  const marks = [...track.pads.map(p => p.i), ...track.boxRows.map(f => Math.round(n * f))];
+  ok(track.tables.length === 2 && createMapTrack('meadow').tables.length === 0, 'Oyuncak Odası’nda 2 masa var, Çayır’da yok');
+  ok(track.tables.every(t => t.from > 60 && t.to < n - 60 && marks.every(i => i < t.from - 26 || i > t.to + 26)), 'masalar kutu, ped ve start ile çakışmıyor');
+  ok(track.tables.every(t => t.legs.every(l => Math.abs(l.lane) + l.radius <= track.roadHalf && Math.abs(track.query(l.x, l.z).idx - l.i) <= 1)), 'ayaklar yolun içinde');
+  for (const vehicle of Object.keys(VEHICLES)) {
+    const r = VEHICLES[vehicle].wallRadius, straight = [];
+    for (const table of track.tables) {
+      for (let lane = -(table.edge - r); lane <= table.edge - r + 0.001; lane += 0.1) {
+        if (table.legs.every(l => Math.abs(lane - l.lane) >= l.radius + r)) straight.push(lane.toFixed(1));
+      }
+    }
+    ok(!straight.length, `${VEHICLES[vehicle].name}: masanın altından dümdüz geçilemiyor`);
+  }
+  ok(track.tables.every(t => t.rows.every((r, k) => k === 0 || r.side === -t.rows[k - 1].side)), 'sıralar bir sağı bir solu kapatıyor');
+  const table = track.tables[0], leg = table.legs[2];
+  const k = createKartState(track, undefined, 'car'), i = leg.i - 6, road = Math.atan2(track.tx[i], track.tz[i]);
+  Object.assign(k, { x: track.px[i] + track.nx[i] * leg.lane, z: track.pz[i] + track.nz[i] * leg.lane, trackIdx: i, heading: road, moveDir: road, speed: 24, startClock: 10 });
+  let hit = false, closest = Infinity;
+  for (let t = 0; t < 60; t++) {
+    if (stepKart(k, { ...NEUTRAL_INPUT, throttle: true }, dt, track, cfg).some(e => e.type === 'wall')) hit = true;
+    closest = Math.min(closest, Math.hypot(k.x - leg.x, k.z - leg.z));
+  }
+  ok(hit && closest >= leg.radius + VEHICLES.car.wallRadius - 0.25, 'ayağa çarpan sekiyor, içinden geçemiyor');
+  for (const vehicle of Object.keys(VEHICLES)) {
+    let bumps = 0, passes = 0;
+    for (const skill of [0.9, 0.95, 0.99]) {
+      const world = createWorld(track, makeRoster([], 1, 1), 1), car = world.cars[0];
+      car.kart.vehicle = vehicle; car.bot.skill = skill;
+      for (let t = 0; t < 60 * 300 && car.race.phase !== 'finished'; t++) {
+        const inside = track.tables.some(tb => car.kart.trackIdx >= tb.from && car.kart.trackIdx < tb.to);
+        for (const e of stepWorld(world, {}, dt, track, cfg)) if (e.type === 'wall' && inside) bumps++;
+      }
+      passes += car.race.lapTimes.length * 2;
+    }
+    console.log(`    ${VEHICLES[vehicle].name}: ${passes} masa geçişinde ${bumps} çarpma`);
+    ok(bumps <= passes, 'tek bot slalomu çoğunlukla temiz geçiyor');
+  }
+}
+
+console.log('Yaylar ve küp duvarlar');
+{
+  const track = createMapTrack('toy'), n = track.n, S = TRAPS.spring;
+  const marks = [...track.pads.map(p => p.i), ...track.boxRows.map(f => Math.round(n * f))];
+  ok(track.barriers.length === 2 && createMapTrack('meadow').barriers.length === 0, 'Oyuncak Odası’nda 2 küp duvar var, Çayır’da yok');
+  ok(track.barriers.every(w => w.i > 80 && w.i < n - 60 && marks.every(i => Math.abs(i - w.i) > 30) && track.tables.every(t => w.i < t.from - 35 || w.i > t.to + 35)),
+    'duvarlar kutu, ped, masa ve start ile çakışmıyor');
+  const wall = track.barriers[0];
+  const drive = (lane, speed, vehicle = 'car') => {
+    const k = createKartState(track, undefined, vehicle), i = wall.i - 24, road = Math.atan2(track.tx[i], track.tz[i]);
+    Object.assign(k, { x: track.px[i] + track.nx[i] * lane, z: track.pz[i] + track.nz[i] * lane, trackIdx: i, heading: road, moveDir: road, speed, startClock: 10 });
+    const events = []; let high = 0;
+    for (let t = 0; t < 200 && k.trackIdx <= wall.i + 26; t++) { events.push(...stepKart(k, { ...NEUTRAL_INPUT, throttle: true }, dt, track, cfg)); high = Math.max(high, k.y); }
+    const saw = type => events.some(e => e.type === type);
+    return { k, saw, high, past: k.trackIdx > wall.i + 10 };
+  };
+  for (const vehicle of Object.keys(VEHICLES)) {
+    for (const speed of [8, 26]) {
+      const r = drive(wall.springs[0].lane, speed, vehicle);
+      ok(r.past && r.saw('spring') && r.saw('leap') && !r.saw('wall') && r.high > 4.5, `${VEHICLES[vehicle].name}: ${speed} hızla yaydan duvarın üstünden uçuyor`);
+    }
+  }
+  const side = drive(wall.gap * 6.4, 24);
+  ok(side.past && !side.saw('spring') && !side.saw('wall'), 'açık taraftan yaya basmadan geçiliyor');
+  // iki yayın arasından giren duvara çarpar: yerdeyken duvarın içinden geçemez
+  const lane = -wall.gap * 3.3, k = createKartState(track, undefined, 'car'), i = wall.i - 8, road = Math.atan2(track.tx[i], track.tz[i]);
+  Object.assign(k, { x: track.px[i] + track.nx[i] * lane, z: track.pz[i] + track.nz[i] * lane, trackIdx: i, heading: road, moveDir: road, speed: 24, startClock: 10 });
+  let bumped = false, deepest = Infinity;
+  for (let t = 0; t < 30; t++) {
+    if (stepKart(k, { ...NEUTRAL_INPUT, throttle: true }, dt, track, cfg).some(e => e.type === 'wall')) bumped = true;
+    const q = track.query(k.x, k.z, k.trackIdx);
+    if (k.y === 0 && q.d * wall.gap < 1) deepest = Math.min(deepest, wall.i - k.trackIdx);
+  }
+  ok(bumped && deepest > 0, 'yayların arasından giren duvara çarpıyor');
+  let springs = 0, passes = 0, bumps = 0;
+  for (let seed = 1; seed <= 6; seed++) {
+    const world = createWorld(track, makeRoster([], 8, seed), seed);
+    for (let t = 0; t < 60 * 400 && !world.cars.every(c => c.race.phase === 'finished'); t++) for (const e of stepWorld(world, {}, dt, track, cfg)) {
+      if (e.type === 'spring') springs++;
+      if (e.type === 'wall' && track.barriers.some(w => Math.abs(world.cars[e.car].kart.trackIdx - w.i) < 8)) bumps++;
+    }
+    passes += world.cars.reduce((sum, c) => sum + c.race.lapTimes.length * 2, 0);
+  }
+  console.log(`    botlar: ${passes} duvar geçişinde ${springs} yay, ${bumps} çarpma`);
+  ok(springs > passes * 0.25 && springs < passes * 0.9 && bumps < passes * 0.5, 'botlar iki yolu da kullanıyor, çoğunlukla çarpmadan geçiyor');
+}
+
+console.log('Devrilen dominolar');
+{
+  const track = createMapTrack('toy'), n = track.n, D = TRAPS.domino;
+  const marks = [...track.pads.map(p => p.i), ...track.boxRows.map(f => Math.round(n * f))];
+  ok(track.dominoes.length === 6 && createMapTrack('meadow').dominoes.length === 0, 'Oyuncak Odası’nda 6 domino var, Çayır’da yok');
+  ok(track.dominoes.every(o => o.i > 80 && o.i < n - 60 && marks.every(i => Math.abs(i - o.i) > 30)
+    && [...track.tables, ...track.barriers].every(t => o.i < t.from - 15 || o.i > t.to + 15)), 'dominolar kutu, ped, masa, duvar ve start ile çakışmıyor');
+  const domino = track.dominoes[0];
+  const find = test => { for (let t = 0; t < 30; t += 0.005) if (test(dominoAt(domino, t))) return t; };
+  const touch = (t, lane, vehicle = 'car', back = 0, speed = 0) => {
+    const i = domino.i - back, k = createKartState(track, undefined, vehicle), road = Math.atan2(track.tx[i], track.tz[i]);
+    Object.assign(k, { x: track.px[i] + track.nx[i] * lane, z: track.pz[i] + track.nz[i] * lane, trackIdx: i, heading: road, moveDir: road, speed, startClock: goTime() + t - dt });
+    const events = stepKart(k, NEUTRAL_INPUT, dt, track, cfg);
+    return { k, hit: events.some(e => e.type === 'domino'), wall: events.some(e => e.type === 'wall') };
+  };
+  const impact = find(p => p.state === 'fall' && p.tilt > 0.8), mine = domino.side * 4.5, other = -domino.side * 4.5;
+  ok(touch(impact, mine).hit, 'devrilen dominonun altında kalan savruluyor');
+  ok(!touch(impact, other).hit, 'öbür yarıdan geçen etkilenmiyor');
+  ok(['calm', 'warn', 'rise'].every(state => { const r = touch(find(p => p.state === state && p.t > 0.1), mine); return !r.hit && !r.wall; }), 'dik dururken, sallanırken ve kalkarken geçilebiliyor');
+  const solid = touch(find(p => p.state === 'down' && p.t > 0.5), mine, 'car', 2, 15);
+  ok(!solid.hit && solid.wall, 'yerdeki domino engel oluyor');
+  ok(Math.abs(touch(impact, mine, 'truck').k.speed) < Math.abs(touch(impact, mine, 'moto').k.speed), 'kamyon motosikletten daha az savruluyor');
+  let hits = 0, laps = 0;
+  for (let seed = 1; seed <= 6; seed++) {
+    const world = createWorld(track, makeRoster([], 8, seed), seed);
+    for (let t = 0; t < 60 * 400 && !world.cars.every(c => c.race.phase === 'finished'); t++) hits += stepWorld(world, {}, dt, track, cfg).filter(e => e.type === 'domino' && world.cars[e.car].race.phase === 'racing').length;
+    laps += world.cars.reduce((sum, c) => sum + c.race.lapTimes.length, 0);
+  }
+  console.log(`    botlar: ${laps} turda ${hits} domino çarpması`);
+  ok(hits < laps * 0.6, 'botlar çoğunlukla kaçıyor');
+}
+
 console.log('Şeker tuzakları');
 {
   const track = createMapTrack('candy'), n = track.n;
@@ -512,6 +633,15 @@ console.log('Online harita seçimi');
     const { reached, stats, count } = await drive('volcano', track => Math.round(track.n * 0.93), 80);
     console.log(`    rampa ${count('ramp')}, uçuş ${count('leap')}, düşme ${count('fall')}, lav ${count('lava')}, kaya ${count('rock')}, düzeltme en çok ${stats.maxCorrection.toFixed(2)} birim, sert sıçrama ${stats.hardSnaps}`);
     ok(reached && count('leap') >= 1, 'online istemci lav ağızlarını, kayaları ve nehri geçiyor');
+    ok(stats.hardSnaps === 0, 'tahmin ile sunucu uyumlu: sert sıçrama yok');
+  }
+  console.log('Online Oyuncak Odası (gerçek zamanlı, 100 ms gecikme; yaklaşık 1 dakika)');
+  {
+    let underTable = 0;
+    const watch = (k, track, step) => { if (track.tables.some(t => k.trackIdx >= t.from && k.trackIdx < t.to)) underTable += step; };
+    const { reached, stats, count } = await drive('toy', track => Math.round(track.n * 0.9), 80, watch);
+    console.log(`    masa altında ${underTable.toFixed(1)} sn, yay ${count('spring')}, domino ${count('domino')}, çarpma ${count('wall')}, düzeltme en çok ${stats.maxCorrection.toFixed(2)} birim, sert sıçrama ${stats.hardSnaps}`);
+    ok(reached && underTable > 4 && count('spring') >= 1, 'online istemci slalomu, yayları ve dominoları geçiyor');
     ok(stats.hardSnaps === 0, 'tahmin ile sunucu uyumlu: sert sıçrama yok');
   }
   await slow.close();

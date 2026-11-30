@@ -152,6 +152,8 @@ export function createAudio() {
       if (ev.type === 'ramp') { tone(220, 0.4, { type: 'sawtooth', vol: 0.14, to: 660 }); burst(0.5, 700, { vol: 0.3, to: 2600, type: 'bandpass', q: 1 }); }
       if (ev.type === 'leap') { tone(520, 0.25, { type: 'triangle', vol: 0.2, to: 1040 }); burst(0.3, 800, { vol: 0.25, to: 200 }); }
       if (ev.type === 'rock') { burst(0.5, 900, { vol: 0.55, to: 60 }); tone(75, 0.45, { type: 'square', vol: 0.28, to: 32 }); }
+      if (ev.type === 'spring') { tone(170, 0.45, { type: 'square', vol: 0.12, to: 760 }); tone(340, 0.4, { type: 'sine', vol: 0.28, to: 1100 }); }
+      if (ev.type === 'domino') { burst(0.25, 2200, { vol: 0.45, to: 300 }); tone(210, 0.22, { type: 'square', vol: 0.24, to: 80 }); tone(150, 0.25, { type: 'square', vol: 0.2, to: 60, delay: 0.09 }); }
       if (ev.type === 'respawn') tone(440, 0.3, { type: 'triangle', vol: 0.18, to: 880 });
       if (ev.type === 'pad') { burst(0.35, 500, { vol: 0.28, to: 3200, type: 'bandpass', q: 2.5 }); tone(330, 0.3, { type: 'sawtooth', vol: 0.1, to: 990 }); }
       if (ev.type === 'draft') burst(0.7, 900, { vol: 0.3, to: 2400, type: 'bandpass', q: 0.8 });

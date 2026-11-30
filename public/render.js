@@ -1,11 +1,12 @@
 import * as THREE from 'three';
-import { F, TAU, MECH, JUMP, sectionAt, edgeAt, inLake, clamp, lerp, angDiff } from '/shared/sim.js';
+import { F, TAU, MECH, JUMP, TRAPS, sectionAt, edgeAt, inLake, clamp, lerp, angDiff } from '/shared/sim.js';
 import { isStalled } from './audio.js';
 import { createItemsView } from './items-view.js';
 import { toon, createSky } from './toon.js';
 import { THEMES } from './themes.js';
 import { buildTraps, buildSections, buildGumballs, buildIce, buildLake, buildSnowballs, buildGeysers, buildRocks } from './traps.js';
 import { createEmbers } from './volcano.js';
+import { buildTables, buildBarriers, buildDominoes } from './toys.js';
 import { createSnowfall } from './ice.js';
 import { createScenery } from './scenery.js';
 import { buildKart } from './vehicles.js';
@@ -57,7 +58,7 @@ function paintTheme(theme) {
 }
 
 // haritaya bağlı her şey (pist, duvarlar, çevre) bu grupta; harita değişince yeniden kurulur
-let track, RH, level, scenery, padTexture, rollGumballs, rollSnowballs, runGeysers, dropRocks, snowfall, dustColor;
+let track, RH, level, scenery, padTexture, rollGumballs, rollSnowballs, runGeysers, dropRocks, bobSprings, tipDominoes, snowfall, dustColor;
 
 // pist bantları (merkez çizgisinden ofsetli şeritler)
 function bandMesh(o1, o2, y, colorAt) {
@@ -177,6 +178,9 @@ buildLake(level, track);
 rollSnowballs = buildSnowballs(level, track);
 runGeysers = buildGeysers(level, track);
 dropRocks = buildRocks(level, track);
+buildTables(level, track);
+bobSprings = buildBarriers(level, track);
+tipDominoes = buildDominoes(level, track);
 dustColor = theme.dust;
 snowfall = theme.snowfall ? createSnowfall(level) : theme.embers ? createEmbers(level) : null;  // havada uçuşanlar
 buildSections(level, track);
@@ -284,7 +288,7 @@ function renderKart(v, kart, steer, alpha, dt, offset) {
   v.pitchVel += ((clamp(-v.accel * 0.0025, -0.07, 0.07) - v.pitch) * 140 - v.pitchVel * 13) * step;
   v.pitch += v.pitchVel * step;
   // havada burun önce kalkar, inerken öne eğilir; düşerken devrilir
-  const air = kart.jumpTime > 0 ? -0.22 * Math.cos(Math.PI * kart.jumpTime / JUMP.time)
+  const air = kart.jumpTime > 0 ? -0.22 * Math.cos(Math.PI * kart.jumpTime / (kart.sprung ? TRAPS.spring.time : JUMP.time))
     : kart.fallTimer > 0 ? (JUMP.fallTime - kart.fallTimer) * 1.1 : 0;
   v.body.rotation.x = v.pitch * (spec.lean ? 0.5 : 1) + air;
   const rumble = Math.sin(performance.now() / 38 + v.root.id) * 0.012 * clamp(Math.abs(kart.speed) / 25, 0, 1);
@@ -381,10 +385,11 @@ function render({ cars, me, alpha, dt, steer, maxSpeed, offset, items }) {
   }
   sky.position.set(camera.position.x, 0, camera.position.z);
   scenery.update(dt);
+  bobSprings(dt);
   // sakızlar çarpışmayla aynı saati kullanır (kendi arabanın tahmin edilen saati, kareler arası yumuşatılmış)
   if (me) {
     const clock = me.kart.startClock - (1 - alpha) / 60;
-    rollGumballs(clock); rollSnowballs(clock); runGeysers(clock); dropRocks(clock);
+    rollGumballs(clock); rollSnowballs(clock); runGeysers(clock); dropRocks(clock); tipDominoes(clock);
   }
   padTexture.offset.y = (padTexture.offset.y - dt * 2.5) % 1;
   itemsView.update(items, cars, views, dt);
