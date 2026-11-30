@@ -474,6 +474,7 @@ function handleEvents(events) {
       else { flashText = `isabet!<small>${name}</small>`; flashTimer = 1.0; }
     }
     if (ev.type === 'itemTeleport') { flashText = 'ışınlandın!'; flashTimer = 1.2; }
+    if (ev.type === 'itemUse' && ev.item === 'missile') { flashText = 'füze ateşlendi'; flashTimer = 0.8; }
     if (ev.type === 'mini') { flashText = 'mini turbo'; flashTimer = 0.6; }
     if (ev.type === 'pad') { flashText = 'hız pedi'; flashTimer = 0.6; }
     if (ev.type === 'gumball' && ev.car === session.me.id) { flashText = 'sakız çarptı!'; flashTimer = 1.1; view.shake(0.55); }
@@ -500,6 +501,7 @@ function handleEvents(events) {
 }
 
 /* ===================== HUD ===================== */
+let missileBeep = 0;
 const countdownEl = el('countdown');
 const spdEl = el('spd'), barEl = el('bar'), fillEl = el('fill'), barPctEl = el('barPct'), statusEl = el('status');
 
@@ -528,8 +530,15 @@ function updateHud(dt) {
   if (countdownEl.className !== cls) countdownEl.className = cls;
 
   flashTimer = Math.max(0, flashTimer - dt);
+  // peşindeki güdümlü füze: yazı ve yaklaştıkça sıklaşan uyarı sesi
+  const incoming = screen === 'game' && session.world.items?.hazards.find(h => h.type === 'missile' && h.target === session.me.id);
+  if (incoming) {
+    missileBeep -= dt;
+    if (missileBeep <= 0) { audio.warn(); missileBeep = clamp(Math.hypot(incoming.x - kart.x, incoming.z - kart.z) / 260, 0.09, 0.7); }
+  } else missileBeep = 0;
   let html = '';
   if (screen !== 'game') html = '';
+  else if (incoming) html = '<span style="color:#ff3b6b">FÜZE GELİYOR!</span>';
   else if (isStalled(kart)) html = '<span style="color:#ff5a3c">MOTOR PATLADI</span>';
   else if (kart.bigActive) html = '<span style="color:var(--accent)">TURBO!</span>';
   else if (flashTimer > 0) html = `<span style="color:var(--blue)">${flashText}</span>`;
@@ -677,6 +686,11 @@ function drawMinimap() {
     mapCtx.fillStyle = hex(car.color); mapCtx.strokeStyle = '#10141e'; mapCtx.lineWidth = 3;
     mapCtx.stroke(); mapCtx.fill();
     mapCtx.restore();
+  }
+  for (const h of session.world.items?.hazards || []) { // uçan füzeler
+    if (h.type !== 'missile') continue;
+    mapCtx.beginPath(); mapCtx.arc(mapView.ox + h.x * mapView.k, mapView.oz + h.z * mapView.k, 7, 0, Math.PI * 2);
+    mapCtx.fillStyle = '#ff3b6b'; mapCtx.strokeStyle = '#ffffff'; mapCtx.lineWidth = 3; mapCtx.fill(); mapCtx.stroke();
   }
 }
 

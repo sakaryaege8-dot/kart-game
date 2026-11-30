@@ -14,6 +14,7 @@ const ITEMS = {
   portal:    { name: 'Portal',           color: '#3fe0d0', front: 0.5, back: 2 },
   shrink:    { name: 'Küçültme Silahı',  color: '#7dff6a', front: 2,   back: 2.5 },
   blackhole: { name: 'Kara Delik',       color: '#b57bff', front: 0.5, back: 2 },
+  missile:   { name: 'Güdümlü Füze',     color: '#ff3b6b', front: 0,   back: 1.6 },
 };
 
 const ITEM = {
@@ -27,6 +28,9 @@ const ITEM = {
   shrinkRange: 38, shrinkSide: 9, shrinkTime: 4,
   portalLife: 4, portalAhead: 9, portalRadius: 2.4, portalSpan: 0.25, portalMinSpan: 0.05,
   holeLife: 4, holeBehind: 6, holeRadius: 14, holePull: 11, holePush: 17, holeStun: 0.7,
+  // füze: pisti izleyerek speed ile uçar; hedefe near kadar yaklaşınca üstüne döner. Hedef o an vurulamıyorsa
+  // follow kadar geriden izler, yetiştikten sonra wait sn içinde vuramazsa söner. life: en uzun uçuş süresi
+  missileSpeed: 75, missileNear: 18, missileHit: 3, missileFollow: 7, missileWait: 10, missileLife: 45,
 };
 
 // stepKart'ın okuduğu etki çarpanları (etki yokken hepsi 1)
@@ -112,6 +116,46 @@ function stepItems(world, inputs, dt, track, events, ctx) {
     state.hazards.push({ id: state.nextId++, type, owner, x, z, t, age: 0, ...extra });
   }
 
+  // güdümlü füze: her an birinciyi (ateşleyen birinciyse ikinciyi) hedefler, yoldaki engellere ve diğer araçlara takılmaz
+  function flyMissile(h) {
+    const target = ctx.order().find(c => c.id !== h.owner && targetable(c));
+    if (!target) { h.t = 0; return; }
+    h.target = target.id;
+    const k = target.kart, n = track.n;
+    let gap = ((k.trackIdx - h.along) % n + n) % n;
+    if (gap > n - 80) gap -= n;                       // hedef az geride kaldıysa (birinci değişti) geri döner
+    // pistte düşen, zıplayan ya da korumadaki araca vurulmaz
+    const open = k.immuneTimer <= 0 && !(k.jumpTime > 0) && !(k.fallTimer > 0);
+    const step = ITEM.missileSpeed * dt, px = h.x, pz = h.z;
+    if (Math.abs(gap) <= ITEM.missileNear) {
+      h.waited += dt;
+      const back = open ? 0 : ITEM.missileFollow;     // beklerken hedefin arkasında süzülür
+      const tx = k.x - Math.sin(k.heading) * back, tz = k.z - Math.cos(k.heading) * back;
+      const dx = tx - h.x, dz = tz - h.z, d = Math.hypot(dx, dz);
+      const move = Math.min(d, step);
+      if (d > 1e-4) { h.x += dx / d * move; h.z += dz / d * move; }
+      h.along = k.trackIdx - clamp(gap, -2, 2) * Math.min(1, d / ITEM.missileNear);
+      if (open && Math.hypot(k.x - h.x, k.z - h.z) <= ITEM.missileHit) {
+        // çekiçle aynı etki: yana savrulma, kontrol kaybı ve koruma süresi
+        const [fx, fz] = forward(k), sg = relative(k, h).side >= 0 ? -1 : 1;
+        knock(k, fz * sg, -fx * sg, ITEM.hammerPush, 0.5);
+        events.push({ type: 'itemBoom', x: h.x, z: h.z, item: 'missile' });
+        hit(target, h.owner, 'missile', ITEM.hammerStun);
+        h.t = 0;
+        return;
+      }
+    } else {
+      h.along += Math.sign(gap) * Math.min(step, Math.abs(gap));
+      const i = ((Math.floor(h.along) % n) + n) % n, j = (i + 1) % n, f = h.along - Math.floor(h.along);
+      const wantX = lerp(track.px[i], track.px[j], f), wantZ = lerp(track.pz[i], track.pz[j], f);
+      // ateşlendiği yerden merkez çizgisine yumuşakça katılır
+      const dx = wantX - h.x, dz = wantZ - h.z, d = Math.hypot(dx, dz), move = Math.min(d, step * 1.2);
+      if (d > 1e-4) { h.x += dx / d * move; h.z += dz / d * move; }
+    }
+    if (Math.hypot(h.x - px, h.z - pz) > 0.05) h.heading = Math.atan2(h.x - px, h.z - pz);
+    if (h.waited >= ITEM.missileWait) { h.t = 0; events.push({ type: 'itemBoom', x: h.x, z: h.z, item: 'fizzle' }); }
+  }
+
   // ---- kutular ----
   for (const box of state.boxes) {
     if (box.t > 0) { box.t = Math.max(0, box.t - dt); continue; }
@@ -159,6 +203,9 @@ function stepItems(world, inputs, dt, track, events, ctx) {
     } else if (item === 'blackhole') {
       const p = insideTrack(track, k.x - fx * ITEM.holeBehind, k.z - fz * ITEM.holeBehind, k.trackIdx, 2);
       addHazard('hole', car.id, p.x, p.z, ITEM.holeLife);
+    } else if (item === 'missile') {
+      const x = k.x + fx * 3, z = k.z + fz * 3;
+      addHazard('missile', car.id, x, z, ITEM.missileLife, { along: k.trackIdx + 3, target: null, waited: 0, heading: k.heading });
     }
   }
 
@@ -207,6 +254,8 @@ function stepItems(world, inputs, dt, track, events, ctx) {
       const o = world.cars.find(c => c.id === h.owner);
       if (!o || !targetable(o) || ctx.blocked?.(o.kart) || Math.hypot(o.kart.x - h.x, o.kart.z - h.z) > ITEM.portalRadius + radiusOf(o.kart)) continue;
       if (teleport(world, o, track, ctx, state)) { events.push({ type: 'itemTeleport', car: o.id }); h.t = 0; }
+    } else if (h.type === 'missile') {
+      flyMissile(h);
     } else if (h.type === 'hole') {
       for (const o of world.cars) {
         const k = o.kart;

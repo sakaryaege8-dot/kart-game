@@ -120,6 +120,7 @@ export function createAudio() {
     },
 
     beep() { tone(440, 0.22, { vol: 0.22 }); },
+    warn() { if (ctx) tone(1250, 0.07, { type: 'square', vol: 0.11, to: 1150 }); },
     go() { tone(880, 0.5, { vol: 0.25 }); },
     onEvent(ev, mine) {
       if (!ctx) return;
@@ -132,6 +133,7 @@ export function createAudio() {
           else if (ev.item === 'shrink') tone(1400, 0.35, { type: 'sine', vol: 0.2, to: 300 });
           else if (ev.item === 'portal') tone(240, 0.5, { type: 'triangle', vol: 0.22, to: 960 });
           else if (ev.item === 'blackhole') tone(300, 0.7, { type: 'sawtooth', vol: 0.16, to: 45 });
+          else if (ev.item === 'missile') { burst(0.7, 400, { vol: 0.35, to: 2800, type: 'bandpass', q: 1.2 }); tone(130, 0.5, { type: 'sawtooth', vol: 0.14, to: 520 }); }
           else if (ev.item === 'fake') tone(420, 0.12, { type: 'triangle', vol: 0.16, to: 260 });
         }
         if (ev.type === 'itemSwing') { burst(0.2, 400, { vol: 0.3, to: 1800, type: 'bandpass', q: 2 }); }

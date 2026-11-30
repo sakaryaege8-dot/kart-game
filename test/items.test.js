@@ -149,6 +149,47 @@ console.log('Kara Delik');
   ok(w.cars[1].kart.pullX === 0 && w.items.hazards.length === 0, 'bitince çekim kalmıyor');
 }
 
+console.log('Güdümlü Füze');
+{
+  const missiles = w => w.items.hazards.filter(h => h.type === 'missile');
+  const counts = rollCheck(0), last = rollCheck(1);
+  ok(!counts.missile && last.missile > 200, 'lidere füze çıkmıyor, gerideyken çıkıyor');
+  // 0 ateşliyor; 1 birinci (çok ilerde), 2 arada
+  const w = setup([[100, 0], [560, 3], [300, 0]]);
+  use(w, 0, 'missile');
+  ok(missiles(w).length === 1 && missiles(w)[0].target === 1, 'birinciyi hedefliyor');
+  const e = run(w, 9);
+  ok(hits(e, 1).length === 1 && !hits(e, 2).length && !hits(e, 0).length, 'yalnızca birinciye vuruyor, yoldakine dokunmuyor');
+  ok(e.some(x => x.type === 'itemBoom' && x.item === 'missile') && !missiles(w).length, 'vurunca patlayıp kayboluyor');
+  const near = setup([[100, 0], [130, 0]]);
+  use(near, 0, 'missile');
+  let k = near.cars[1].kart, x0 = k.x, z0 = k.z, stunned = 0, immune = 0;
+  for (let f = 0; f < 180; f++) { stepWorld(near, {}, dt, track, cfg); stunned = Math.max(stunned, k.stunTimer); immune = Math.max(immune, k.immuneTimer); }
+  ok(Math.abs(stunned - ITEM.hammerStun) < 0.05 && immune > ITEM.immunity && Math.hypot(k.x - x0, k.z - z0) > 2 && inside(k), 'çekiçle aynı etki: savrulma, kontrol kaybı, koruma');
+  // lider ateşlerse ikinciye gider
+  const lead = setup([[400, 0], [200, 0], [100, 0]]);
+  use(lead, 0, 'missile');
+  const e2 = run(lead, 20);
+  ok(hits(e2, 1).length === 1 && !hits(e2, 0).length, 'birinci ateşlerse ikinciye gidiyor');
+  // uçarken birinci değişirse yeni birinciye döner
+  const swap = setup([[100, 0], [700, 0], [500, 0]]);
+  use(swap, 0, 'missile'); run(swap, 0.5);
+  place(swap.cars[2], 760);
+  const e3 = run(swap, 12);
+  ok(hits(e3, 2).length === 1 && !hits(e3, 1).length, 'birinci değişince yeni birinciye yöneliyor');
+  // korumadaki hedefi bekler, koruma bitince vurur
+  const shield = setup([[100, 0], [150, 0]]);
+  shield.cars[1].kart.immuneTimer = 4;
+  use(shield, 0, 'missile');
+  ok(!hits(run(shield, 3), 1).length && missiles(shield).length === 1, 'korumadaki hedefi bekliyor');
+  ok(hits(run(shield, 3), 1).length === 1, 'koruma bitince vuruyor');
+  const forever = setup([[100, 0], [150, 0]]);
+  use(forever, 0, 'missile');
+  let hitAny = false;
+  for (let f = 0; f < 60 * 13; f++) { forever.cars[1].kart.immuneTimer = 2; if (stepWorld(forever, {}, dt, track, cfg).some(x => x.type === 'itemHit')) hitAny = true; }
+  ok(!hitAny && !missiles(forever).length, 'uzun süre vuramazsa sönüyor');
+}
+
 console.log('Eşyasız ve mekaniksiz yarış değişmedi');
 {
   const expected = { 1: '147.2 145.5 126.8 125.9 123.4 122.2 122.5', 2: '145.0 145.1 125.8 124.6 123.4 121.5 120.7', 77: '145.6 144.5 126.8 125.1 125.9 119.3 119.7' };
@@ -189,7 +230,7 @@ console.log('Eşyalı 8 araçlık bot yarışları');
   ok(unfinished === 0, 'bütün botlar yarışı bitiriyor');
   ok(nan === 0 && outside === 0, 'kimse pist dışına çıkmıyor');
   ok(count.lapRejected === 0, 'geçersiz sayılan tur yok');
-  ok(Object.keys(ITEMS).every(i => count.itemUse[i] > 0), 'botlar altı eşyayı da kullanıyor');
-  ok(['hammer', 'fake', 'lightning', 'shrink', 'blackhole'].every(i => count.itemHit[i] > 0) && count.itemTeleport > 0, 'her eşya yarışta işe yarıyor');
+  ok(Object.keys(ITEMS).every(i => count.itemUse[i] > 0), 'botlar yedi eşyayı da kullanıyor');
+  ok(['hammer', 'fake', 'lightning', 'shrink', 'blackhole', 'missile'].every(i => count.itemHit[i] > 0) && count.itemTeleport > 0, 'her eşya yarışta işe yarıyor');
 }
 console.log(`\n${passed} kontrol geçti.`);

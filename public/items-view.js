@@ -217,12 +217,47 @@ export function createItemsView(scene) {
     };
   }
 
+  /* ---- güdümlü füze: gövde, burun, kanatlar, alev ve duman izi ---- */
+  function makeMissile(g, h) {
+    const body = new THREE.Group(); body.position.y = 2; g.add(body);
+    const part = (geometry, color, z) => addOutline(add(body, geometry, toon(color, { emissive: 0x2a0a14 }), 0, 0, z), 0.07);
+    part(new THREE.CylinderGeometry(0.5, 0.5, 2.2, 16).rotateX(Math.PI / 2), 0xfff4fa, 0);
+    part(new THREE.ConeGeometry(0.5, 1, 16).rotateX(Math.PI / 2), 0xff3b6b, 1.6);
+    part(new THREE.CylinderGeometry(0.54, 0.54, 0.4, 16).rotateX(Math.PI / 2), 0xff3b6b, 0.3);
+    for (let k = 0; k < 4; k++) {
+      const fin = part(new THREE.BoxGeometry(0.12, 0.7, 0.7).translate(0, 0.65, 0), 0x2b3050, -0.8);
+      fin.rotation.z = k * Math.PI / 2;
+    }
+    const flame = add(body, new THREE.ConeGeometry(0.42, 1.8, 12).rotateX(-Math.PI / 2), glow(0xffb31f, 0.9), 0, 0, -1.9);
+    add(flame, new THREE.ConeGeometry(0.22, 1.1, 10).rotateX(-Math.PI / 2), basic(0xfff4c2), 0, 0, 0.2);
+    // yerdeki gölge, füzenin yerini gösterir
+    add(g, new THREE.CircleGeometry(0.9, 20).rotateX(-Math.PI / 2), basic(0x10101c, 0.35), 0, 0.12, 0);
+    const smoke = new THREE.IcosahedronGeometry(0.4, 1);
+    let puffAt = 0;
+    body.rotation.y = h.heading;
+    return (t, age) => {
+      // sunucu konumu saniyede birkaç kez yenilenir: görünüm yumuşakça yetişir
+      const ease = 0.35;
+      g.position.x += (h.x - g.position.x) * ease; g.position.z += (h.z - g.position.z) * ease;
+      body.rotation.y += Math.atan2(Math.sin(h.heading - body.rotation.y), Math.cos(h.heading - body.rotation.y)) * 0.4;
+      body.position.y = 2 + Math.sin(t * 18) * 0.12; body.rotation.z = t * 6;
+      flame.scale.set(1, 1, 0.8 + Math.random() * 0.5);
+      if (t - puffAt > 0.035) {
+        puffAt = t;
+        const puff = new THREE.Mesh(smoke, basic(0xdfe3f2, 0.75));
+        const at = new THREE.Vector3(g.position.x - Math.sin(body.rotation.y) * 2.2, body.position.y, g.position.z - Math.cos(body.rotation.y) * 2.2);
+        effect(puff, 0.5, k => { puff.position.copy(at); puff.scale.setScalar(0.6 + k * 1.6); puff.material.opacity = 0.75 * (1 - k); });
+      }
+    };
+  }
+
   function makeHazard(h, cars, views) {
     if (h.type === 'fake') { const box = makeBox(); box.position.set(h.x, 0, h.z); return box; }
     const g = new THREE.Group(); g.position.set(h.x, 0, h.z);
     if (h.type === 'portal') g.userData.animate = makePortal(g, cars.find(c => c.id === h.owner)?.kart.heading || 0);
     else if (h.type === 'hole') g.userData.animate = makeHole(g, cars.find(c => c.id === h.owner)?.kart.heading || 0);
     else if (h.type === 'beam') { g.position.set(0, 0, 0); g.userData.animate = makeBeam(g, h, views); }
+    else if (h.type === 'missile') { g.userData.live = { ...h }; g.userData.animate = makeMissile(g, g.userData.live); }
     scene.add(g);
     return g;
   }
@@ -307,7 +342,8 @@ export function createItemsView(scene) {
       } else if (ev.type === 'itemBoom') {
         const hole = ev.item === 'blackhole';
         const at = new THREE.Vector3(ev.x, 0, ev.z), here = () => at;
-        const colors = hole ? [0xb57bff, 0xf1e0ff, 0x6a2bd9] : [0xff5a5a, 0xffd23f, 0xffffff];
+        const colors = hole ? [0xb57bff, 0xf1e0ff, 0x6a2bd9] : ev.item === 'missile' ? [0xff7a1f, 0xffd23f, 0xff3b6b]
+          : ev.item === 'fizzle' ? [0xdfe3f2, 0xaab0c8, 0xffffff] : [0xff5a5a, 0xffd23f, 0xffffff];
         burst(here, colors, hole ? 22 : 14, hole ? 12 : 5, hole ? 0.8 : 0.6, hole ? 1.2 : 0.8);
         shockwave(here, colors[0], hole ? ITEM.holeRadius : 5, hole ? 0.7 : 0.45);
         const ball = new THREE.Mesh(new THREE.SphereGeometry(1, 24, 16), glow(colors[0], 0.6));
@@ -328,7 +364,10 @@ export function createItemsView(scene) {
           let o = hazards.get(h.id);
           if (!o) { o = makeHazard(h, cars, views); o.userData.born = time; hazards.set(h.id, o); }
           if (h.type === 'fake') { o.position.x = h.x; o.position.z = h.z; floatBox(o, time); }
-          else o.userData.animate?.(time, time - o.userData.born);
+          else {
+            if (o.userData.live) Object.assign(o.userData.live, h);   // ağdan her pakette yeni nesne gelir
+            o.userData.animate?.(time, time - o.userData.born);
+          }
         }
         for (const [id, o] of hazards) if (!alive.has(id)) { dispose(o); hazards.delete(id); }
       }
