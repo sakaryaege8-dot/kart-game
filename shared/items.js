@@ -15,6 +15,10 @@ const ITEMS = {
   shrink:    { name: 'Küçültme Silahı',  color: '#7dff6a', front: 2,   back: 2.5 },
   blackhole: { name: 'Kara Delik',       color: '#b57bff', front: 0.5, back: 2 },
   missile:   { name: 'Güdümlü Füze',     color: '#ff3b6b', front: 0,   back: 1.6 },
+  reverse:   { name: 'Ters Kontrol',     color: '#ff6ad5', front: 1.8, back: 2.4 },
+  glitch:    { name: 'Glitch',           color: '#35f2b0', front: 1.8, back: 1.8 },
+  bomb:      { name: 'Sekmeli Bomba',    color: '#ff5236', front: 2,   back: 2 },
+  trampoline:{ name: 'Zıplayan Pist',    color: '#7aa2ff', front: 0,   back: 1.2 },
 };
 
 const ITEM = {
@@ -31,6 +35,11 @@ const ITEM = {
   // füze: pisti izleyerek speed ile uçar; hedefe near kadar yaklaşınca üstüne döner. Hedef o an vurulamıyorsa
   // follow kadar geriden izler, yetiştikten sonra wait sn içinde vuramazsa söner. life: en uzun uçuş süresi
   missileSpeed: 75, missileNear: 18, missileHit: 3, missileFollow: 7, missileWait: 10, missileLife: 45,
+  reverseTime: 4, glitchTime: 3.5,
+  // sekmeli bomba: pisti speed ile izler, yana en az side hızla gidip duvarlardan seker; hop sn'de bir zıplar
+  bombSpeed: 46, bombSide: 9, bombLife: 5, bombHit: 2.1, bombHop: 0.55, bombHeight: 2.4, bombPush: 17, bombStun: 1.0,
+  // zıplayan pist: warn sn uyarıdan sonra bounceTime sn boyunca (kullanan hariç) herkes zıplar
+  bounceWarn: 1.0, bounceTime: 3,
 };
 
 // stepKart'ın okuduğu etki çarpanları (etki yokken hepsi 1)
@@ -46,6 +55,7 @@ function resetKartItems(k) {
   Object.assign(k, {
     item: null, prevUse: false,
     stunTimer: 0, slowTimer: 0, zapTimer: 0, zapWarn: 0, shrinkTimer: 0, hammerTimer: 0, immuneTimer: 0,
+    reverseTimer: 0, glitchTimer: 0, bounceWarn: 0, bounceTimer: 0,
     pullX: 0, pullZ: 0, teleportSeq: 0,
   });
 }
@@ -114,6 +124,38 @@ function stepItems(world, inputs, dt, track, events, ctx) {
   }
   function addHazard(type, owner, x, z, t, extra) {
     state.hazards.push({ id: state.nextId++, type, owner, x, z, t, age: 0, ...extra });
+  }
+
+  // sıralamada hemen öndeki rakip; birinciysen ikinci
+  function aheadOf(car) {
+    const order = ctx.order(), at = order.indexOf(car);
+    return (at > 0 ? order.slice(0, at).reverse() : order.slice(1)).find(targetable);
+  }
+  // sekmeli bomba: pist boyunca ilerler, duvardan seker, ilk değdiği rakibi savurur
+  function rollBomb(h) {
+    const n = track.n;
+    h.along += ITEM.bombSpeed * dt;
+    const i = Math.floor(h.along) % n, j = (i + 1) % n, f = h.along - Math.floor(h.along);
+    h.lane += h.vd * dt;
+    const side = Math.sign(h.lane) || 1;
+    const wide = track.lake && side === track.lake.side ? track.lake.extra[i] : 0;
+    const limit = (track.edge ? track.edge[i] : track.wallDist) + wide - 1;
+    if (Math.abs(h.lane) > limit) { h.lane = side * limit; h.vd = -side * Math.abs(h.vd); }
+    h.x = lerp(track.px[i], track.px[j], f) + track.nx[i] * h.lane;
+    h.z = lerp(track.pz[i], track.pz[j], f) + track.nz[i] * h.lane;
+    h.y = Math.abs(Math.sin(h.age / ITEM.bombHop * Math.PI)) * ITEM.bombHeight;
+    for (const o of world.cars) {
+      const k = o.kart;
+      if (o.id === h.owner || !vulnerable(o) || k.jumpTime > 0 || k.fallTimer > 0) continue;
+      const dx = k.x - h.x, dz = k.z - h.z, d = Math.hypot(dx, dz);
+      if (d > ITEM.bombHit + radiusOf(k)) continue;
+      knock(k, d > 1e-4 ? dx / d : 1, d > 1e-4 ? dz / d : 0, ITEM.bombPush, 0.35);
+      events.push({ type: 'itemBoom', x: h.x, z: h.z, item: 'bomb' });
+      hit(o, h.owner, 'bomb', ITEM.bombStun);
+      h.t = 0;
+      return;
+    }
+    if (h.t <= 0) events.push({ type: 'itemBoom', x: h.x, z: h.z, item: 'bomb' });
   }
 
   // güdümlü füze: her an birinciyi (ateşleyen birinciyse ikinciyi) hedefler, yoldaki engellere ve diğer araçlara takılmaz
@@ -206,6 +248,25 @@ function stepItems(world, inputs, dt, track, events, ctx) {
     } else if (item === 'missile') {
       const x = k.x + fx * 3, z = k.z + fz * 3;
       addHazard('missile', car.id, x, z, ITEM.missileLife, { along: k.trackIdx + 3, target: null, waited: 0, heading: k.heading });
+    } else if (item === 'reverse' || item === 'glitch') {
+      const target = aheadOf(car);
+      if (target && vulnerable(target)) {
+        if (item === 'reverse') target.kart.reverseTimer = ITEM.reverseTime;
+        else target.kart.glitchTimer = ITEM.glitchTime;
+        hit(target, car.id, item);
+      }
+    } else if (item === 'bomb') {
+      const q = track.query(k.x, k.z, k.trackIdx);
+      // atıldığı yöne göre yana savrulur; dümdüz atılsa da zikzak çizsin
+      const slant = (fx * q.nx + fz * q.nz) * ITEM.bombSpeed;
+      const vd = (slant >= 0 ? 1 : -1) * Math.max(ITEM.bombSide, Math.min(26, Math.abs(slant)));
+      addHazard('bomb', car.id, k.x + fx * 2.5, k.z + fz * 2.5, ITEM.bombLife, { along: k.trackIdx + 2.5, lane: q.d, vd, y: 1 });
+    } else if (item === 'trampoline') {
+      for (const o of world.cars) {
+        if (o === car || !vulnerable(o)) continue;
+        o.kart.bounceWarn = ITEM.bounceWarn; o.kart.bounceTimer = ITEM.bounceWarn + ITEM.bounceTime;
+        hit(o, car.id, item);
+      }
     }
   }
 
@@ -256,6 +317,8 @@ function stepItems(world, inputs, dt, track, events, ctx) {
       if (teleport(world, o, track, ctx, state)) { events.push({ type: 'itemTeleport', car: o.id }); h.t = 0; }
     } else if (h.type === 'missile') {
       flyMissile(h);
+    } else if (h.type === 'bomb') {
+      rollBomb(h);
     } else if (h.type === 'hole') {
       for (const o of world.cars) {
         const k = o.kart;

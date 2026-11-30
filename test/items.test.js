@@ -1,6 +1,6 @@
 // Eşya senaryoları ve botlu yarışlar (sunucusuz). Çalıştırma: npm run test:items
 import assert from 'node:assert/strict';
-import { createDefaultTrack, defaultTuning, createWorld, makeRoster, stepWorld, ITEMS, ITEM, MECH, NEUTRAL_INPUT } from '../shared/sim.js';
+import { angDiff, createMapTrack, createDefaultTrack, defaultTuning, createWorld, makeRoster, stepWorld, ITEMS, ITEM, MECH, NEUTRAL_INPUT } from '../shared/sim.js';
 import { rollItem } from '../shared/items.js';
 
 const track = createDefaultTrack(), cfg = defaultTuning(), dt = 1 / 60;
@@ -190,6 +190,90 @@ console.log('Güdümlü Füze');
   ok(!hitAny && !missiles(forever).length, 'uzun süre vuramazsa sönüyor');
 }
 
+console.log('Ters Kontrol');
+{
+  // 0 sonuncu, 1 hemen önünde, 2 birinci
+  const w = setup([[100, 0], [150, 0], [400, 0]]);
+  use(w, 0, 'reverse');
+  ok(w.cars[1].kart.reverseTimer > 3.8 && w.cars[2].kart.reverseTimer === 0 && w.cars[0].kart.reverseTimer === 0, 'yalnızca hemen öndeki rakibe işliyor');
+  const k = w.cars[1].kart; k.speed = 15;
+  const before = k.heading;
+  run(w, 0.3, { 1: { ...NEUTRAL_INPUT, throttle: true, steer: 1 } });
+  ok(angDiff(k.heading, before) < -0.1, 'sola basınca sağa dönüyor');
+  run(w, 4); k.speed = 15;
+  const after = k.heading;
+  run(w, 0.3, { 1: { ...NEUTRAL_INPUT, throttle: true, steer: 1 } });
+  ok(k.reverseTimer === 0 && angDiff(k.heading, after) > 0.1, 'süre bitince düzeliyor');
+  const lead = setup([[400, 0], [150, 0], [100, 0]]);
+  use(lead, 0, 'reverse');
+  ok(lead.cars[1].kart.reverseTimer > 3 && lead.cars[2].kart.reverseTimer === 0, 'birinci kullanırsa ikinciye gidiyor');
+  const shield = setup([[100, 0], [150, 0]]);
+  shield.cars[1].kart.immuneTimer = 2;
+  use(shield, 0, 'reverse');
+  ok(shield.cars[1].kart.reverseTimer === 0 && !shield.cars[0].kart.item, 'korumadaki rakibe işlemiyor');
+}
+console.log('Glitch');
+{
+  const w = setup([[100, 0], [150, 0]]);
+  const x = w.cars[1].kart.x;
+  const e = use(w, 0, 'glitch');
+  ok(hits(e, 1).length === 1 && w.cars[1].kart.glitchTimer > 3.3, 'öndeki rakibin ekranı bozuluyor');
+  const k = w.cars[1].kart; k.speed = 15;
+  const before = k.heading;
+  run(w, 0.3, { 1: { ...NEUTRAL_INPUT, throttle: true, steer: 1 } });
+  ok(angDiff(k.heading, before) > 0.1 && k.stunTimer === 0, 'gerçek kontrolü değişmiyor');
+}
+console.log('Sekmeli Bomba');
+{
+  const w = setup([[100, 0], [140, 3]]);
+  use(w, 0, 'bomb');
+  const bomb = () => w.items.hazards.find(h => h.type === 'bomb');
+  let left = 0, right = 0, high = 0, outside = false;
+  const flight = [];
+  place(w.cars[1], 600);
+  for (let f = 0; f < 300 && bomb(); f++) {
+    flight.push(...stepWorld(w, {}, dt, track, cfg));
+    const h = bomb(); if (!h) break;
+    const d = track.query(h.x, h.z).d; left = Math.min(left, d); right = Math.max(right, d); high = Math.max(high, h.y);
+    if (Math.abs(d) > track.wallDist) outside = true;
+  }
+  ok(left < -8 && right > 8 && !outside && high > 1.5, 'zıplayarak ilerliyor, duvarlardan sekiyor');
+  const e = flight.concat(run(w, 3));
+  ok(e.some(x => x.type === 'itemBoom' && x.item === 'bomb') && !bomb(), 'kimseye değmezse süresi dolunca patlıyor');
+  let landed = 0, ownerHit = 0, double = 0;
+  for (const gap of [12, 20, 28, 36]) {
+    const t = setup([[100, 0], [100 + gap, 0], [100 + gap + 3, 0]]);
+    const e2 = use(t, 0, 'bomb').concat(run(t, 5));
+    const struck = e2.filter(x => x.type === 'itemHit');
+    if (struck.length) landed++; if (struck.some(x => x.car === 0)) ownerHit++; if (struck.length > 1) double++;
+  }
+  ok(landed >= 2 && !ownerHit && !double, `ilk değdiği rakibi savuruyor, yalnızca birini (${landed}/4)`);
+}
+console.log('Zıplayan Pist');
+{
+  const w = setup([[100, 0], [130, 0], [60, 0]]);
+  use(w, 0, 'trampoline');
+  const [me, a, b] = w.cars.map(c => c.kart);
+  ok(a.bounceWarn > 0 && b.bounceWarn > 0 && me.bounceTimer === 0, 'kullanan dışında herkese uyarı');
+  run(w, 0.5);
+  ok(a.y === 0 && b.y === 0, 'uyarı sırasında zıplanmıyor');
+  let high = 0, ground = 0, mine = 0, drifted = false;
+  for (let f = 0; f < 60 * 3.6; f++) {
+    stepWorld(w, { 1: { ...NEUTRAL_INPUT, throttle: true, drift: true, steer: 1 } }, dt, track, cfg);
+    high = Math.max(high, a.y); mine = Math.max(mine, me.y);
+    if (a.y > 1 && a.drifting) drifted = true;
+  }
+  ok(high > 2 && mine === 0 && !drifted, 'rakipler zıplıyor, kullanan zıplamıyor, havada drift yok');
+  ok(a.bounceTimer === 0 && a.y === 0 && b.y === 0, 'süre bitince herkes yerde');
+  const candy = createMapTrack('candy'), world = createWorld(candy, makeRoster([{ name: 'P' }], 0), 1);
+  for (let f = 0; f < 245; f++) stepWorld(world, {}, dt, candy, cfg);
+  const kart = world.cars[0].kart, bridge = candy.sections.find(x => x.type === 'bridge'), i = bridge.from + 20;
+  Object.assign(kart, { x: candy.px[i], z: candy.pz[i], trackIdx: i, speed: 0, bounceTimer: 3, bounceWarn: 0 });
+  let top = 0;
+  for (let f = 0; f < 90; f++) { stepWorld(world, {}, dt, candy, cfg); top = Math.max(top, kart.y); }
+  ok(top === 0 && kart.fallTimer === 0, 'köprü ve parkurda zıplatmıyor');
+}
+
 console.log('Eşyasız ve mekaniksiz yarış değişmedi');
 {
   const expected = { 1: '147.2 145.5 126.8 125.9 123.4 122.2 122.5', 2: '145.0 145.1 125.8 124.6 123.4 121.5 120.7', 77: '145.6 144.5 126.8 125.1 125.9 119.3 119.7' };
@@ -230,7 +314,7 @@ console.log('Eşyalı 8 araçlık bot yarışları');
   ok(unfinished === 0, 'bütün botlar yarışı bitiriyor');
   ok(nan === 0 && outside === 0, 'kimse pist dışına çıkmıyor');
   ok(count.lapRejected === 0, 'geçersiz sayılan tur yok');
-  ok(Object.keys(ITEMS).every(i => count.itemUse[i] > 0), 'botlar yedi eşyayı da kullanıyor');
-  ok(['hammer', 'fake', 'lightning', 'shrink', 'blackhole', 'missile'].every(i => count.itemHit[i] > 0) && count.itemTeleport > 0, 'her eşya yarışta işe yarıyor');
+  ok(Object.keys(ITEMS).every(i => count.itemUse[i] > 0), 'botlar on bir eşyanın hepsini kullanıyor');
+  ok(['hammer', 'fake', 'lightning', 'shrink', 'blackhole', 'missile', 'reverse', 'glitch', 'bomb', 'trampoline'].every(i => count.itemHit[i] > 0) && count.itemTeleport > 0, 'her eşya yarışta işe yarıyor');
 }
 console.log(`\n${passed} kontrol geçti.`);

@@ -50,6 +50,7 @@
     pointer-events: none; text-align: center;
   }
   #status small { display: block; font-size: 13px; font-weight: 600; opacity: .85; letter-spacing: .02em; }
+  #glitch { position: fixed; inset: 0; width: 100vw; height: 100vh; pointer-events: none; image-rendering: pixelated; }
   #countdown {
     position: fixed; top: 30%; left: 50%; transform: translate(-50%, -50%);
     font-size: 110px; font-weight: 900; color: #fff; pointer-events: none;
@@ -161,6 +162,7 @@
 </head>
 <body>
 <canvas id="c"></canvas>
+<canvas id="glitch" hidden></canvas>
 
 <div id="panel">
   <div class="ph"><b id="panelTitle">AYARLAR</b><button id="toggle" title="Paneli gizle/göster (H)">–</button></div>

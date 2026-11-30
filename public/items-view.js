@@ -251,6 +251,23 @@ export function createItemsView(scene) {
     };
   }
 
+  /* ---- sekmeli bomba: siyah gülle, kırmızı kuşak, kıvılcımlı fitil ---- */
+  function makeBomb(g, h) {
+    const body = new THREE.Group(); g.add(body);
+    addOutline(add(body, new THREE.SphereGeometry(1.15, 22, 16), toon(0x2b3050, { emissive: 0x0d0f1d })), 0.09);
+    add(body, new THREE.TorusGeometry(1.16, 0.18, 8, 30).rotateX(Math.PI / 2), toon(0xff5236, { emissive: 0x551200 }));
+    add(body, new THREE.CylinderGeometry(0.34, 0.4, 0.4, 12), toon(0xaab4d4), 0, 1.15, 0);
+    add(body, new THREE.CylinderGeometry(0.07, 0.07, 0.6, 8), toon(0xd18a48), 0.12, 1.55, 0).rotation.z = -0.5;
+    const spark = add(body, starGeometry, basic(0xffe14a), 0.32, 1.9, 0);
+    const shadow = add(g, new THREE.CircleGeometry(1, 20).rotateX(-Math.PI / 2), basic(0x10101c, 0.35), 0, 0.12, 0);
+    return t => {
+      g.position.x += (h.x - g.position.x) * 0.4; g.position.z += (h.z - g.position.z) * 0.4;
+      body.position.y = 1.2 + h.y; body.rotation.set(t * 7, t * 3, 0);
+      spark.scale.setScalar(0.7 + Math.random() * 0.8); spark.rotation.set(0, t * 12, t * 9);
+      shadow.scale.setScalar(1.2 - h.y * 0.15);
+    };
+  }
+
   function makeHazard(h, cars, views) {
     if (h.type === 'fake') { const box = makeBox(); box.position.set(h.x, 0, h.z); return box; }
     const g = new THREE.Group(); g.position.set(h.x, 0, h.z);
@@ -258,6 +275,7 @@ export function createItemsView(scene) {
     else if (h.type === 'hole') g.userData.animate = makeHole(g, cars.find(c => c.id === h.owner)?.kart.heading || 0);
     else if (h.type === 'beam') { g.position.set(0, 0, 0); g.userData.animate = makeBeam(g, h, views); }
     else if (h.type === 'missile') { g.userData.live = { ...h }; g.userData.animate = makeMissile(g, g.userData.live); }
+    else if (h.type === 'bomb') { g.userData.live = { ...h }; g.userData.animate = makeBomb(g, g.userData.live); }
     scene.add(g);
     return g;
   }
@@ -273,7 +291,20 @@ export function createItemsView(scene) {
     const yellow = basic(0xffe14a);
     for (let i = 0; i < 3; i++) add(sparks, boltGeometry, yellow, Math.cos(i * TAU / 3) * 1.25, -0.35, Math.sin(i * TAU / 3) * 1.25).scale.set(0.75, 0.75, 1);
     const ring = add(mark, new THREE.TorusGeometry(1.5, 0.08, 8, 32).rotateX(Math.PI / 2), glow(0x7dff6a, 0.8));
-    mark.userData = { cloud, warn, sparks, ring };
+    // ters kontrol: başın üstünde zıt yönlere dönen iki ok
+    const swap = new THREE.Group(); mark.add(swap);
+    for (const [turn, color, y] of [[1, 0xff6ad5, 0], [-1, 0xffe14a, 0.55]]) {
+      const arrow = new THREE.Group(); arrow.position.y = y; arrow.userData.turn = turn; swap.add(arrow);
+      const paint = basic(color);
+      add(arrow, new THREE.TorusGeometry(1.1, 0.13, 8, 28, Math.PI * 1.5).rotateX(Math.PI / 2), paint);
+      const tip = add(arrow, new THREE.ConeGeometry(0.32, 0.6, 10).rotateZ(turn > 0 ? 0 : Math.PI).rotateX(Math.PI / 2), paint, turn > 0 ? 0 : 1.1, 0, turn > 0 ? -1.1 : 0);
+      if (turn > 0) tip.rotation.y = Math.PI / 2;
+    }
+    // glitch: aracın çevresinde yanıp sönen renkli kareler
+    const noise = new THREE.Group(); mark.add(noise);
+    const cube = new THREE.BoxGeometry(0.4, 0.4, 0.4), tints = [basic(0x35f2b0), basic(0xff3bd4), basic(0x3bd4ff)];
+    for (let i = 0; i < 12; i++) add(noise, cube, tints[i % 3]);
+    mark.userData = { cloud, warn, sparks, ring, swap, noise };
     scene.add(mark);
     return mark;
   }
@@ -343,7 +374,7 @@ export function createItemsView(scene) {
         const hole = ev.item === 'blackhole';
         const at = new THREE.Vector3(ev.x, 0, ev.z), here = () => at;
         const colors = hole ? [0xb57bff, 0xf1e0ff, 0x6a2bd9] : ev.item === 'missile' ? [0xff7a1f, 0xffd23f, 0xff3b6b]
-          : ev.item === 'fizzle' ? [0xdfe3f2, 0xaab0c8, 0xffffff] : [0xff5a5a, 0xffd23f, 0xffffff];
+          : ev.item === 'bomb' ? [0xff5236, 0xffd23f, 0x2b3050] : ev.item === 'fizzle' ? [0xdfe3f2, 0xaab0c8, 0xffffff] : [0xff5a5a, 0xffd23f, 0xffffff];
         burst(here, colors, hole ? 22 : 14, hole ? 12 : 5, hole ? 0.8 : 0.6, hole ? 1.2 : 0.8);
         shockwave(here, colors[0], hole ? ITEM.holeRadius : 5, hole ? 0.7 : 0.45);
         const ball = new THREE.Mesh(new THREE.SphereGeometry(1, 24, 16), glow(colors[0], 0.6));
@@ -388,9 +419,16 @@ export function createItemsView(scene) {
 
         let mark = marks.get(car.id);
         const warned = k.zapWarn > 0, zapped = k.zapTimer > 0, shrunk = k.shrinkTimer > 0;
-        if (warned || zapped || shrunk) {
+        const reversed = k.reverseTimer > 0, glitched = k.glitchTimer > 0;
+        if (warned || zapped || shrunk || reversed || glitched) {
           if (!mark) { mark = makeMark(); marks.set(car.id, mark); }
-          const { cloud, warn, sparks, ring } = mark.userData;
+          const { cloud, warn, sparks, ring, swap, noise } = mark.userData;
+          swap.visible = reversed; noise.visible = glitched;
+          if (reversed) { swap.position.y = 3.6; for (const a of swap.children) a.rotation.y = time * 5 * a.userData.turn; }
+          if (glitched) for (const m of noise.children) {
+            if (Math.random() < 0.25) { m.position.set((Math.random() - 0.5) * 3.6, Math.random() * 3, (Math.random() - 0.5) * 4); m.scale.set(0.4 + Math.random() * 2.4, 0.3 + Math.random() * 0.8, 0.4 + Math.random()); }
+            m.visible = Math.random() > 0.25;
+          }
           mark.position.copy(view.root.position);
           cloud.visible = warned; sparks.visible = zapped; ring.visible = shrunk;
           cloud.position.y = 4.1 + Math.sin(time * 7) * 0.1;

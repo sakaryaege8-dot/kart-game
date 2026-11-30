@@ -1,4 +1,5 @@
 // Arayüz, klavye, HUD, harita ve oyun döngüsü
+import { createGlitch } from './glitch.js';
 import {
   TUNABLES, F, START, goTime, defaultTuning, clamp, MAPS, cleanMap, createMapTrack,
   RACE, BOTS, makeRoster, createWorld, resetWorld, stepWorld, standings, NEUTRAL_INPUT,
@@ -470,7 +471,7 @@ function handleEvents(events) {
     if (!mine) continue;
     if (ev.type === 'itemHit') {
       const name = ITEMS[ev.item].name;
-      if (ev.car === session.me.id) { flashText = `vuruldun<small>${name}</small>`; flashTimer = 1.4; view.shake(0.5); }
+      if (ev.car === session.me.id) { flashText = `vuruldun<small>${name}</small>`; flashTimer = 1.4; view.shake(['glitch', 'reverse', 'trampoline'].includes(ev.item) ? 0.2 : 0.5); }
       else { flashText = `isabet!<small>${name}</small>`; flashTimer = 1.0; }
     }
     if (ev.type === 'itemTeleport') { flashText = 'ışınlandın!'; flashTimer = 1.2; }
@@ -502,6 +503,7 @@ function handleEvents(events) {
 
 /* ===================== HUD ===================== */
 let missileBeep = 0;
+const glitch = createGlitch(el('glitch'), el('c'));
 const countdownEl = el('countdown');
 const spdEl = el('spd'), barEl = el('bar'), fillEl = el('fill'), barPctEl = el('barPct'), statusEl = el('status');
 
@@ -539,6 +541,8 @@ function updateHud(dt) {
   let html = '';
   if (screen !== 'game') html = '';
   else if (incoming) html = '<span style="color:#ff3b6b">FÜZE GELİYOR!</span>';
+  else if (kart.reverseTimer > 0) html = `<span style="color:#ff6ad5">KONTROLLER TERS!</span><small>${Math.ceil(kart.reverseTimer)}</small>`;
+  else if (kart.bounceTimer > 0) html = `<span style="color:#7aa2ff">${kart.bounceWarn > 0 ? 'PİST ZIPLAYACAK!' : 'ZIPLAYAN PİST!'}</span>`;
   else if (isStalled(kart)) html = '<span style="color:#ff5a3c">MOTOR PATLADI</span>';
   else if (kart.bigActive) html = '<span style="color:var(--accent)">TURBO!</span>';
   else if (flashTimer > 0) html = `<span style="color:var(--blue)">${flashText}</span>`;
@@ -547,6 +551,7 @@ function updateHud(dt) {
     else if (kart.driftTime >= F.miniMinTime) html = '<span style="color:var(--blue)">DRIFT</span><small>bırak → minik turbo</small>';
     else html = 'DRIFT';
   }
+  glitch.update(screen === 'game' ? kart.glitchTimer : 0, dt);
   if (statusEl.dataset.html !== html) { statusEl.dataset.html = html; statusEl.innerHTML = html; }
 
   // rüzgar koridoru dolumu
@@ -576,6 +581,7 @@ function updateHud(dt) {
 }
 
 /* ===================== küçük harita (sabit yönlü) ===================== */
+
 const mapCanvas = el('map'), mapCtx = mapCanvas.getContext('2d');
 const mapBase = document.createElement('canvas');
 mapBase.width = mapCanvas.width; mapBase.height = mapCanvas.height;
@@ -687,10 +693,10 @@ function drawMinimap() {
     mapCtx.stroke(); mapCtx.fill();
     mapCtx.restore();
   }
-  for (const h of session.world.items?.hazards || []) { // uçan füzeler
-    if (h.type !== 'missile') continue;
+  for (const h of session.world.items?.hazards || []) { // uçan füzeler ve bombalar
+    if (h.type !== 'missile' && h.type !== 'bomb') continue;
     mapCtx.beginPath(); mapCtx.arc(mapView.ox + h.x * mapView.k, mapView.oz + h.z * mapView.k, 7, 0, Math.PI * 2);
-    mapCtx.fillStyle = '#ff3b6b'; mapCtx.strokeStyle = '#ffffff'; mapCtx.lineWidth = 3; mapCtx.fill(); mapCtx.stroke();
+    mapCtx.fillStyle = h.type === 'bomb' ? '#1b1f3a' : '#ff3b6b'; mapCtx.strokeStyle = '#ffffff'; mapCtx.lineWidth = 3; mapCtx.fill(); mapCtx.stroke();
   }
 }
 

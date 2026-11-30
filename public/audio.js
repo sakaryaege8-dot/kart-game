@@ -133,12 +133,19 @@ export function createAudio() {
           else if (ev.item === 'shrink') tone(1400, 0.35, { type: 'sine', vol: 0.2, to: 300 });
           else if (ev.item === 'portal') tone(240, 0.5, { type: 'triangle', vol: 0.22, to: 960 });
           else if (ev.item === 'blackhole') tone(300, 0.7, { type: 'sawtooth', vol: 0.16, to: 45 });
+          else if (ev.item === 'reverse') { tone(900, 0.25, { type: 'triangle', vol: 0.18, to: 250 }); tone(250, 0.25, { type: 'triangle', vol: 0.18, to: 900, delay: 0.2 }); }
+          else if (ev.item === 'glitch') [1600, 320, 2100, 180, 1200].forEach((f, i) => tone(f, 0.05, { type: 'square', vol: 0.11, delay: i * 0.05 }));
+          else if (ev.item === 'bomb') tone(300, 0.3, { type: 'square', vol: 0.16, to: 120 });
+          else if (ev.item === 'trampoline') tone(150, 0.6, { type: 'sine', vol: 0.3, to: 700 });
           else if (ev.item === 'missile') { burst(0.7, 400, { vol: 0.35, to: 2800, type: 'bandpass', q: 1.2 }); tone(130, 0.5, { type: 'sawtooth', vol: 0.14, to: 520 }); }
           else if (ev.item === 'fake') tone(420, 0.12, { type: 'triangle', vol: 0.16, to: 260 });
         }
         if (ev.type === 'itemSwing') { burst(0.2, 400, { vol: 0.3, to: 1800, type: 'bandpass', q: 2 }); }
         if (ev.type === 'itemHit') {
           if (ev.item === 'lightning') { burst(0.35, 5000, { vol: 0.4, to: 300 }); tone(900, 0.25, { type: 'sawtooth', vol: 0.2, to: 80 }); }
+          else if (ev.item === 'glitch') [140, 1900, 90, 1400].forEach((f, i) => tone(f, 0.07, { type: 'square', vol: 0.16, delay: i * 0.06 }));
+          else if (ev.item === 'reverse') tone(700, 0.45, { type: 'sawtooth', vol: 0.18, to: 120 });
+          else if (ev.item === 'trampoline') tone(200, 0.5, { type: 'sine', vol: 0.25, to: 600 });
           else { burst(0.25, 600, { vol: 0.45, to: 90 }); tone(140, 0.3, { type: 'square', vol: 0.22, to: 50 }); }
         }
         if (ev.type === 'itemTeleport') { burst(0.5, 300, { vol: 0.25, to: 4000, type: 'bandpass', q: 3 }); tone(900, 0.4, { type: 'sine', vol: 0.2, to: 200 }); }

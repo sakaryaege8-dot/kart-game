@@ -1,5 +1,5 @@
 // Ortak simülasyon: sunucu (Node) ve istemci (tarayıcı) aynı dosyayı kullanır. DOM / Three.js yok.
-import { EFFECT, resetKartItems, createItems, stepItems } from './items.js';
+import { ITEM, EFFECT, resetKartItems, createItems, stepItems } from './items.js';
 /* =====================================================================
    CONFIG — kaydırıcıyla ayarlanan değerler + sabit fizik değerleri
    (SIM bölümü yalnızca bunları ve TRACK'i kullanır; ileride sunucuya taşınabilir)
@@ -713,7 +713,10 @@ function resetKart(s, track, slot) {
   resetKartItems(s);
 }
 
-const EFFECT_TIMERS = ['padTimer', 'draftTimer', 'stunTimer', 'slowTimer', 'zapTimer', 'zapWarn', 'shrinkTimer', 'hammerTimer', 'immuneTimer'];
+// zıplayan pist: her sekiş period sn ve height yüksekliğinde; air üstündeyken tutuş grip'e iner
+const BOUNCE = { period: 0.75, height: 2.6, air: 0.5, grip: 2.4 };
+const EFFECT_TIMERS = ['padTimer', 'draftTimer', 'stunTimer', 'slowTimer', 'zapTimer', 'zapWarn', 'shrinkTimer', 'hammerTimer', 'immuneTimer',
+  'reverseTimer', 'glitchTimer', 'bounceWarn', 'bounceTimer'];
 
 // engele (duvar ya da devrilmiş şeker) çarpma: (ox, oz) araçtan engele doğru birim yön, pen: iç içe geçme
 function bounceOff(s, ox, oz, pen, events) {
@@ -855,6 +858,7 @@ function stepKart(s, inp, dt, track, baseCfg) {
   for (const key of EFFECT_TIMERS) if (s[key] > 0) s[key] = Math.max(0, s[key] - dt);
   const stunned = s.stunTimer > 0;
   if (stunned) inp = NEUTRAL_INPUT; // kontrol kaybı
+  else if (s.reverseTimer > 0) inp = { ...inp, steer: -inp.steer }; // ters kontrol: sağ sol yer değiştirir
   const sticky = inCaramel(track, s.x, s.z);
   if (sticky && !s.sticky) events.push({ type: 'caramel' });
   s.sticky = sticky;
@@ -869,6 +873,11 @@ function stepKart(s, inp, dt, track, baseCfg) {
   const here = track.query(s.x, s.z, s.trackIdx);
   s.trackIdx = here.idx;
   s.offroad = Math.abs(here.d) > track.roadHalf && !inLake(track, here.idx, here.d);
+  // zıplayan pist: parkur, köprü, nehir ve gölde (haksız düşme olmasın diye) zıplatmaz
+  const bouncing = s.bounceTimer > 0 && s.bounceWarn <= 0 && !inLake(track, here.idx, here.d)
+    && !(track.sections || []).some(x => here.idx >= x.from - 20 && here.idx < x.to + 5);
+  const hop = bouncing ? Math.abs(Math.sin((ITEM.bounceTime - s.bounceTimer) / BOUNCE.period * Math.PI)) * BOUNCE.height : 0;
+  if (s.popTimer <= 0) s.y = hop;
   const icy = inIce(track, here.idx, here.d);
   if (icy && !s.icy && s.speed > 8) events.push({ type: 'ice' });
   s.icy = icy;
@@ -876,8 +885,9 @@ function stepKart(s, inp, dt, track, baseCfg) {
 
   // ---- drift başlat / bitir ----
   if (!inp.drift) s.driftLatch = false;
+  if (hop > BOUNCE.air) s.drifting = false;            // havadayken drift tutmaz
   if (!s.drifting) {
-    if (inp.drift && !s.driftLatch && inp.steer !== 0 && s.speed > cfg.maxSpeed * F.driftMinSpeedFrac) {
+    if (hop <= BOUNCE.air && inp.drift && !s.driftLatch && inp.steer !== 0 && s.speed > cfg.maxSpeed * F.driftMinSpeedFrac) {
       s.drifting = true;
       s.driftDir = Math.sign(inp.steer);   // yön burada kilitlenir
       s.driftTime = 0;
@@ -971,7 +981,7 @@ function stepKart(s, inp, dt, track, baseCfg) {
 
   // ---- tutuş / kayma ----
   const dryGrip = stunned ? EFFECT.stunGrip : s.drifting ? lerp(F.gripNormal * 0.6, F.gripDriftMin, cfg.driftSlip) : F.gripNormal;
-  const grip = icy ? Math.min(dryGrip, ice.grip) : dryGrip;
+  const grip = Math.min(icy ? Math.min(dryGrip, ice.grip) : dryGrip, hop > BOUNCE.air ? BOUNCE.grip : Infinity); // havada geç döner
   if (Math.abs(s.speed) < 0.5) s.moveDir = s.heading;
   else s.moveDir += angDiff(s.heading, s.moveDir) * Math.min(1, grip * dt);
   s.slip = angDiff(s.heading, s.moveDir);
@@ -1055,7 +1065,7 @@ function stepKart(s, inp, dt, track, baseCfg) {
   if (inLake(track, c.idx, c.d) && holeAt(track, s.x, s.z)) { startFall(s, track, null, events); return events; }
 
   // ---- duvar ----
-  if (s.popTimer <= 0) s.y = rampHeight(track, c.idx, c.d);
+  if (s.popTimer <= 0) s.y = rampHeight(track, c.idx, c.d) || hop;
   const limit = edgeAt(track, c.idx, c.d) - vehicleOf(s.vehicle).wallRadius;
   if (Math.abs(c.d) > limit) {
     const sg = Math.sign(c.d);
@@ -1198,12 +1208,21 @@ function botWantsItem(bot, kart, track, others, dt) {
     case 'blackhole': return patient || rival(-24, -3, 10);
     case 'shrink': return patient || rival(3, 34, 8);
     case 'portal': return Math.abs(bendAhead(track, kart.trackIdx, 0, 20)) < 0.4;
+    case 'bomb': return patient || rival(3, 40, 8);
     default: return true;
   }
 }
 
 // portal: botun kendi açık portalı (varsa ona sürer)
 function botInput(bot, kart, track, baseCfg, dt, others, portal) {
+  const inp = botDrive(bot, kart, track, baseCfg, dt, others, portal);
+  // ters kontrol: bot bir süre şaşırır, sonra uyum sağlayıp tuşları ters basar (usta bot daha çabuk)
+  if (kart.reverseTimer > 0 && ITEM.reverseTime - kart.reverseTimer > 0.4 + (1 - bot.skill) * 7) inp.steer = -inp.steer;
+  // glitch: botun ekranı yok, onun yerine kısa süre yalpalar
+  if (kart.glitchTimer > 0) inp.steer = clamp(inp.steer + Math.sin(kart.glitchTimer * 8 + bot.lane) * 0.55, -1, 1);
+  return inp;
+}
+function botDrive(bot, kart, track, baseCfg, dt, others, portal) {
   const cfg = vehicleCfg(baseCfg, kart.vehicle);
   const inp = { throttle: false, brake: false, steer: 0, drift: false, turbo: false, use: false };
   if (kart.startClock < goTime()) { inp.throttle = kart.startClock >= bot.startPress; return inp; }
@@ -1244,7 +1263,7 @@ function botInput(bot, kart, track, baseCfg, dt, others, portal) {
       kart.heading = kart.moveDir = headingAt(track, i);
       kart.speed = 0; kart.drifting = false;
       bot.stuckCount = 0; bot.resets++;
-    } else bot.reverseTime = 0.9;
+    } else bot.reverseTime = (track.tables || []).some(t => i >= t.from && i < t.to) ? 1.7 : 0.9;   // masa ayağından kurtulmak için daha çok geri
   }
 
   // hedef nokta: ileride, kendi şeridinde (keskin virajda ortaya yaklaşır)
@@ -1362,7 +1381,7 @@ function botInput(bot, kart, track, baseCfg, dt, others, portal) {
   for (const table of track.tables || []) {
     if (i < table.from - 30 || i >= table.to) continue;
     slalom = true;
-    const row = table.rows.find(r => r.i > i + 2);   // ayağa varmadan sıradakine yönelir
+    const row = table.rows.find(r => r.i > i + (bot.stuckCount ? -4 : 2));   // ayağa varmadan sıradakine yönelir; takıldıysa önce bu ayağı dolanır
     if (row) lane = row.pass;
   }
   // lav nehri: hızlı ve usta bot rampadan uçar, diğerleri dar köprüden geçer

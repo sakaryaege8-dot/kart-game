@@ -11,6 +11,7 @@ import { createSnowfall } from './ice.js';
 import { createScenery } from './scenery.js';
 import { buildKart } from './vehicles.js';
 import { createEffects } from './effects.js';
+import { createGhosts } from './glitch.js';
 
 export function createRenderer(canvas, initialTrack) {
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
@@ -58,7 +59,7 @@ function paintTheme(theme) {
 }
 
 // haritaya bağlı her şey (pist, duvarlar, çevre) bu grupta; harita değişince yeniden kurulur
-let track, RH, level, scenery, padTexture, rollGumballs, rollSnowballs, runGeysers, dropRocks, bobSprings, tipDominoes, snowfall, dustColor;
+let track, RH, level, scenery, roadSurface, padTexture, rollGumballs, rollSnowballs, runGeysers, dropRocks, bobSprings, tipDominoes, snowfall, dustColor;
 
 // pist bantları (merkez çizgisinden ofsetli şeritler)
 function bandMesh(o1, o2, y, colorAt) {
@@ -98,7 +99,7 @@ paintTheme(theme);
 const offroadCol = (i, c) => c.set(theme.offroad[Math.floor(i / 6) % 2]); // yol kenarı şeridi
 bandMesh(RH, WD, 0.02, offroadCol);
 bandMesh(-WD, -RH, 0.02, offroadCol);
-bandMesh(-RH, RH, 0.04, (i, c) => c.set(theme.road));
+roadSurface = bandMesh(-RH, RH, 0.04, (i, c) => c.set(theme.road)).material;
 // kenar çizgileri ve kesik orta çizgi
 bandMesh(RH - 1.35, RH - 1.1, 0.05, (i, c) => c.set(0xffffff));
 bandMesh(-RH + 1.1, -RH + 1.35, 0.05, (i, c) => c.set(0xffffff));
@@ -221,6 +222,7 @@ const tmpV = new THREE.Vector3(), lookV = new THREE.Vector3();
 // ---- arabalar ----
 let views = new Map(); // arabaId → görünüm
 const itemsView = createItemsView(scene);
+const ghosts = createGhosts(scene);
 
 function disposeView(v) {
   scene.remove(v.root);
@@ -249,6 +251,7 @@ function setCars(cars, meId) {
     return [car.id, v];
   }));
   effects.reset();
+  ghosts.reset();
   cam.inited = false; cam.shake = 0;
   itemsView.reset();
 }
@@ -263,6 +266,9 @@ function renderKart(v, kart, steer, alpha, dt, offset) {
 
   const y = lerp(prev.y, kart.y, alpha);
   v.root.position.set(x, y, z);
+  // zıplayan pist: yere değerken ezilip havada uzar
+  const hopping = kart.bounceTimer > 0 && kart.bounceWarn <= 0 && kart.jumpTime <= 0;
+  v.body.scale.y = hopping ? 0.75 + Math.min(1, y / 1.4) * 0.4 : 1;
   v.root.rotation.y = heading;
   // küçültme ve kontrol kaybı (kendi etrafında dönme) yalnızca görseldir
   v.scale = lerp(v.scale, kart.shrinkTimer > 0 ? 0.55 : 1, 1 - Math.exp(-10 * dt));
@@ -384,6 +390,11 @@ function render({ cars, me, alpha, dt, steer, maxSpeed, offset, items, lookBack 
     if (isMe) mine = { pos, v };
   }
   sky.position.set(camera.position.x, 0, camera.position.z);
+  // zıplayan pist: yol yanıp söner
+  const springy = cars.some(c => c.kart.bounceTimer > 0);
+  roadSurface.emissive.setRGB(0, 0, 0);
+  if (springy) roadSurface.emissive.setRGB(0.28, 0.1, 0.42).multiplyScalar(0.55 + 0.45 * Math.sin(performance.now() / 90));
+  ghosts.update(me, dt);
   scenery.update(dt);
   bobSprings(dt);
   // sakızlar çarpışmayla aynı saati kullanır (kendi arabanın tahmin edilen saati, kareler arası yumuşatılmış)
