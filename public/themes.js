@@ -18,4 +18,14 @@ export const THEMES = {
     flowers: [0xffffff, 0xff2f6d, 0x35d6b5, 0xfff06a, 0x7a5cff],
     hills: [0xff86bd, 0x8fe8cf, 0xfff0c9], peak: 0xd99a55, cap: 0xff9fc9,
   },
+  ice: {
+    banner: 'BUZ DİYARI',
+    sky: { top: 0x2a5fc4, mid: 0x7cc0f5, low: 0xd8efff, cloud: 0xf4fbff },
+    ground: ['#cfe0f5', '#c6d9f1'],                      // kar
+    offroad: [0xb4cdea, 0xc0d6ef], road: 0x56678c, centerLine: 0xe8f4ff, curb: [0xffffff, 0x2f8cff], wall: [0x6fd3ff, 0xe9f7ff],
+    gate: 0x2f8cff, roofs: [0x2f8cff, 0xff4d5e, 0x35c8ff], steps: [0xa9c4e6, 0xc5daf2],
+    flowers: [0xffffff, 0x9fe8ff, 0xdcf6ff],             // kar ışıltısı
+    hills: [0xdbe9fa, 0xc3dbf5, 0xe8f2ff], peak: 0x6483bd, cap: 0xf2f8ff,
+    bounce: 0x8fa8d0, dust: 0xf4f9ff, snowfall: true,
+  },
 };

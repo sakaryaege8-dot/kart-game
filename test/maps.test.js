@@ -5,7 +5,7 @@ import { io } from 'socket.io-client';
 import { startServer } from '../server/index.js';
 import { createOnlineSession } from '../public/net.js';
 import {
-  MAPS, DEFAULT_MAP, cleanMap, createMapTrack, createDefaultTrack, defaultTuning, createWorld, makeRoster, stepWorld, MECH, ITEM, NEUTRAL_INPUT, JUMP, angDiff, createBot, TRAPS, gumballAt, goTime, botInput, VEHICLES,
+  MAPS, DEFAULT_MAP, cleanMap, createMapTrack, createDefaultTrack, defaultTuning, createWorld, makeRoster, stepWorld, MECH, ITEM, NEUTRAL_INPUT, JUMP, angDiff, createBot, TRAPS, gumballAt, goTime, botInput, VEHICLES, inIce, inLake, holeAt, edgeAt, snowballAt, createKartState, stepKart,
 } from '../shared/sim.js';
 
 let passed = 0;
@@ -46,7 +46,10 @@ for (const [id, map] of Object.entries(MAPS)) {
           if (e.type === 'lapRejected') rejected++;
           if (e.type === 'itemGet') boxesTaken++;
         }
-        for (const c of world.cars) if (Math.abs(track.query(c.kart.x, c.kart.z, c.kart.trackIdx).d) > track.wallDist) outside++;
+        for (const c of world.cars) {
+          const q = track.query(c.kart.x, c.kart.z, c.kart.trackIdx);
+          if (Math.abs(q.d) > Math.max(track.wallDist, edgeAt(track, q.idx, q.d))) outside++;
+        }
       }
       for (const c of world.cars) {
         stuck += c.bot.resets;
@@ -59,6 +62,124 @@ for (const [id, map] of Object.entries(MAPS)) {
     ok(stuck <= 1 && !rejected, 'sıkışma ve geçersiz tur yok denecek kadar az');
     if (items) ok(boxesTaken > 50, 'eşya kutuları toplanıyor');
   }
+}
+
+console.log('Kaygan buz');
+{
+  const track = createMapTrack('ice'), n = track.n;
+  const marks = [...track.pads.map(p => p.i), ...track.boxRows.map(f => Math.round(n * f))];
+  ok(track.ice.length === 4 && track.ice.every(z => z.from > 60 && z.to < n - 60 && marks.every(i => i < z.from - 5 || i > z.to + 5)),
+    '4 buzlu parça; start, hız pedi ve eşya kutularıyla çakışmıyor');
+  const zone = track.ice[0];
+  ok(inIce(track, zone.from + 5, 0) && !inIce(track, zone.from + 5, track.roadHalf + 1) && !inIce(track, zone.from - 5, 0), 'yalnızca buzlu yolun üstü kaygan');
+  // aynı yerde aynı girdiler: buzlu ve buzsuz pisti karşılaştır
+  const dry = { ...track, ice: [] };
+  const run = (on, input, speed, frames = 30) => {
+    const k = createKartState(on, undefined, 'car'), i = zone.from + 3;
+    const road = Math.atan2(on.tx[i], on.tz[i]);
+    Object.assign(k, { x: on.px[i], z: on.pz[i], trackIdx: i, heading: road, moveDir: road, speed, startClock: 10 });
+    for (let t = 0; t < frames; t++) stepKart(k, { ...NEUTRAL_INPUT, ...input }, dt, on, cfg);
+    return k;
+  };
+  const slipIce = Math.abs(run(track, { steer: 1, throttle: true }, 22, 50).slip), slipDry = Math.abs(run(dry, { steer: 1, throttle: true }, 22, 50).slip);
+  ok(slipIce > slipDry * 2.5, `buzda dönünce belirgin kayılıyor (${slipIce.toFixed(2)} / ${slipDry.toFixed(2)} rad)`);
+  const road = Math.atan2(track.tx[zone.from + 3], track.tz[zone.from + 3]);
+  const wander = Math.abs(angDiff(run(track, { throttle: true }, 27, 40).heading, road));
+  ok(wander > 0.1 && angDiff(run(dry, { throttle: true }, 27, 40).heading, road) === 0, `direksiyona dokunmadan da buzda burun kayıyor (${wander.toFixed(2)} rad)`);
+  const spin = k => Math.abs(angDiff(k.heading, road));
+  const held = run(track, { steer: 1, throttle: true }, 22, 20), early = run(dry, { steer: 1, throttle: true }, 22, 20);
+  ok(spin(held) < spin(early), 'buzda dönüş geç başlıyor');
+  const brakeIce = run(track, { brake: true }, 25).speed, brakeDry = run(dry, { brake: true }, 25).speed;
+  ok(brakeIce > brakeDry + 6, `buzda fren zayıf (yarım saniyede ${brakeIce.toFixed(0)} / ${brakeDry.toFixed(0)})`);
+  const coast = run(track, {}, 20).speed, coastDry = run(dry, {}, 20).speed;
+  ok(coast > coastDry + 1, 'ayağını çekince buzda daha az yavaşlanıyor');
+}
+
+console.log('Donmuş göl');
+{
+  const track = createMapTrack('ice'), lake = track.lake, n = track.n;
+  const point = (i, d) => [track.px[i] + track.nx[i] * lake.side * d, track.pz[i] + track.nz[i] * lake.side * d];
+  ok(lake.holes.length === 6 && createMapTrack('meadow').lake === null, 'Buz Diyarı’nda 6 delikli göl var, Çayır’da yok');
+  let off = 0;
+  for (let i = lake.from; i < lake.to; i += 3) for (let d = 10; d <= edgeAt(track, i, lake.side); d += 2) {
+    const q = track.query(...point(i, d));
+    off = Math.max(off, Math.abs(q.idx - i), Math.abs(q.d * lake.side - d));
+  }
+  ok(off <= 1.5, 'göldeki her nokta kendi pist noktasına eşleniyor');
+  ok(lake.holes.every(h => h.d - h.radius > track.roadHalf), 'delikler ana yola taşmıyor');
+  // deliklerin arasından sabit uzaklıkta dümdüz geçilemiyor (duvara yapışarak da)
+  const straight = [];
+  for (let d = 10; d <= track.wallDist + 26 - VEHICLES.moto.wallRadius; d += 0.5) {
+    let hit = false;
+    for (let i = lake.from; i < lake.to && !hit; i++) {
+      const [x, z] = point(i, Math.min(d, edgeAt(track, i, lake.side) - VEHICLES.moto.wallRadius));
+      hit = !!holeAt(track, x, z);
+    }
+    if (!hit) straight.push(d);
+  }
+  ok(!straight.length, 'her sabit çizgide en az bir delik var');
+  const place = (i, d, speed = 20) => {
+    const k = createKartState(track, undefined, 'car'), [x, z] = point(i, d), road = Math.atan2(track.tx[i], track.tz[i]);
+    Object.assign(k, { x, z, trackIdx: i, heading: road, moveDir: road, speed, startClock: 10 });
+    return k;
+  };
+  const clear = place(lake.from + 60, 24);
+  stepKart(clear, NEUTRAL_INPUT, dt, track, cfg);
+  ok(clear.icy && !clear.offroad && inLake(track, clear.trackIdx, lake.side * 24), 'göl kaygan, yol dışı sayılmıyor');
+  const hole = lake.holes[2], k = place(hole.i, hole.d, 5), events = [];
+  for (let t = 0; t < 120 && !events.some(e => e.type === 'respawn'); t++) events.push(...stepKart(k, NEUTRAL_INPUT, dt, track, cfg));
+  ok(events.some(e => e.type === 'fall' && e.hole) && events.some(e => e.type === 'respawn'), 'deliğe giren düşüyor ve geri geliyor');
+  ok(((lake.from - k.trackIdx + n) % n) === JUMP.respawnBack && Math.abs(track.query(k.x, k.z, k.trackIdx).d) <= 3, 'gölün başında, ana yolun üstünde beliriyor');
+  // usta botun kestirmesi: aynı araç, gölden ve ana yoldan
+  const lap = use => {
+    const world = createWorld(track, makeRoster([], 1, 1), 1), car = world.cars[0];
+    car.bot.skill = 0.99; car.bot.lane = 0; if (!use) car.bot.falls = 99;
+    for (let t = 0; t < 60 * 300 && car.race.phase !== 'finished'; t++) stepWorld(world, {}, dt, track, cfg);
+    return car.race.total;
+  };
+  const gain = (lap(false) - lap(true)) / 3;
+  ok(gain > 0.5 && gain < 4, `kestirme tur başına ${gain.toFixed(1)} sn kazandırıyor`);
+}
+
+console.log('Kartopları');
+{
+  const track = createMapTrack('ice'), n = track.n, G = TRAPS.snowball;
+  const marks = [...track.pads.map(p => p.i), ...track.boxRows.map(f => Math.round(n * f))];
+  ok(track.snowballs.length === 3 && createMapTrack('candy').snowballs.length === 0, 'Buz Diyarı’nda 3 kartopu var, Şeker’de yok');
+  ok(track.snowballs.every(b => b.from > 60 && b.to < n - 60 && marks.every(i => i < b.from - 8 || i > b.to + 8)
+    && track.ice.every(z => z.to < b.from || z.from > b.to) && (b.to < track.lake.from || b.from > track.lake.to)),
+    'kartopu yolları kutu, ped, buz, göl ve start ile çakışmıyor');
+  const ball = track.snowballs[0];
+  let inside = true, downhill = true, last = null;
+  for (let t = 0; t < 30; t += 0.1) {
+    const p = snowballAt(track, ball, t), q = track.query(p.x, p.z);
+    if (Math.abs(q.d) + p.radius > track.wallDist) inside = false;
+    if (last && p.u > last.u && p.along >= last.along) downhill = false;
+    last = p;
+  }
+  ok(inside, 'kartopu duvarın içinde kalıyor');
+  ok(downhill, 'kartopu sürüş yönüne karşı yuvarlanıyor');
+  ok(snowballAt(track, ball, 3).x === snowballAt(track, ball, 3).x, 'yeri yalnızca saate bağlı');
+  // t anında topun tam üstündeki ve uzağındaki araç
+  const find = live => { for (let t = 0; t < 60; t += 0.05) { const p = snowballAt(track, ball, t); if (live ? p.live && p.u > 0.5 : !p.live && p.u < G.drop / 2) return { t, p }; } };
+  const touch = ({ t, p }, shift = 0, vehicle = 'car') => {
+    const k = createKartState(track, undefined, vehicle);
+    Object.assign(k, { x: p.x + p.tx * shift, z: p.z + p.tz * shift, trackIdx: p.i, heading: Math.atan2(p.tx, p.tz), moveDir: Math.atan2(p.tx, p.tz), speed: 0, startClock: goTime() + t - dt });
+    const events = stepKart(k, NEUTRAL_INPUT, dt, track, cfg);
+    return { k, hit: events.some(e => e.type === 'snow') };
+  };
+  ok(touch(find(true)).hit, 'topun yolundaki araç savruluyor');
+  ok(!touch(find(true), 9).hit, 'uzağındaki araca dokunmuyor');
+  ok(!touch(find(false)).hit, 'gökten inerken çarpmıyor');
+  ok(Math.abs(touch(find(true), 0.5, 'truck').k.speed) < Math.abs(touch(find(true), 0.5, 'moto').k.speed), 'kamyon motosikletten daha az savruluyor');
+  let hits = 0, laps = 0;
+  for (let seed = 1; seed <= 6; seed++) {
+    const world = createWorld(track, makeRoster([], 8, seed), seed);
+    for (let t = 0; t < 60 * 400 && !world.cars.every(c => c.race.phase === 'finished'); t++) hits += stepWorld(world, {}, dt, track, cfg).filter(e => e.type === 'snow').length;
+    laps += world.cars.reduce((sum, c) => sum + c.race.lapTimes.length, 0);
+  }
+  console.log(`    botlar: ${laps} turda ${hits} kartopu çarpması`);
+  ok(hits < laps * 0.35, 'botlar çoğunlukla kaçıyor');
 }
 
 console.log('Şeker tuzakları');
@@ -213,36 +334,55 @@ console.log('Online harita seçimi');
   ok(host.room.map === 'candy', 'yarış sürerken harita değişmiyor');
   host.socket.disconnect(); guest.socket.disconnect();
 
-  console.log('Online parkur (gerçek zamanlı, 100 ms gecikme; yaklaşık 1 dakika)');
   await server.close();
   const slow = await startServer({ port: 0, host: '127.0.0.1', lag: 50, jitter: 10 });
-  const socket = io(`http://127.0.0.1:${slow.port}`, { reconnection: false, transports: ['websocket'] });
-  await new Promise((res, rej) => { socket.once('connect', res); socket.once('connect_error', rej); });
-  const track = createMapTrack('candy'), events = [];
-  let session = null, bot = null, timer = null;
-  socket.on('raceStart', start => {
-    session = createOnlineSession({ track, start, rtt: 0.1, send: m => socket.emit('input', m) });
-    bot = createBot(7, 3, 8); bot.skill = 0.99;
-    let last = performance.now();
-    timer = setInterval(() => {
-      const now = performance.now(), step = Math.min(0.1, (now - last) / 1000); last = now;
-      const input = botInput(bot, session.me.kart, track, session.cfg, step, session.world.cars.map(c => c.kart));
-      events.push(...session.update(step, { ...input, use: false }).filter(e => e.car === session.me.id));
-    }, 16);
-  });
-  socket.on('snap', snap => session?.onSnapshot(snap));
-  await socket.timeout(3000).emitWithAck('create', { name: 'C', map: 'candy' });
-  socket.emit('setItems', false);
-  socket.emit('start');
-  const end = Date.now() + 60000;
-  const goal = track.gumballs.at(-1).i + 20;
-  while (Date.now() < end && !(session && session.me.kart.trackIdx > goal && session.me.kart.trackIdx < goal + 150)) await sleep(100);
-  clearInterval(timer);
-  const count = type => events.filter(e => e.type === type).length, stats = session.stats;
-  console.log(`    zıplama ${count('bounce')}, düşme ${count('fall')}, sakız ${count('gumball')}, düzeltme en çok ${stats.maxCorrection.toFixed(2)} birim, sert sıçrama ${stats.hardSnaps}`);
-  ok(count('bounce') >= 6 && session.me.kart.trackIdx > goal, 'online istemci parkuru, köprüyü ve sakızları geçiyor');
-  ok(stats.hardSnaps === 0, 'tahmin ile sunucu uyumlu: sert sıçrama yok');
-  socket.disconnect();
+  // istemci tahminiyle, bot sürücüyle haritanın goal noktasını geçene kadar sürer
+  const drive = async (map, goal, seconds, watch) => {
+    const socket = io(`http://127.0.0.1:${slow.port}`, { reconnection: false, transports: ['websocket'] });
+    await new Promise((res, rej) => { socket.once('connect', res); socket.once('connect_error', rej); });
+    const track = createMapTrack(map), events = [], at = goal(track);
+    let session = null, bot = null, timer = null;
+    socket.on('raceStart', start => {
+      session = createOnlineSession({ track, start, rtt: 0.1, send: m => socket.emit('input', m) });
+      bot = createBot(7, 3, 8); bot.skill = 0.99;
+      let last = performance.now();
+      timer = setInterval(() => {
+        const now = performance.now(), step = Math.min(0.1, (now - last) / 1000); last = now;
+        const input = botInput(bot, session.me.kart, track, session.cfg, step, session.world.cars.map(c => c.kart));
+        events.push(...session.update(step, { ...input, use: false }).filter(e => e.car === session.me.id));
+        watch?.(session.me.kart, track, step);
+      }, 16);
+    });
+    socket.on('snap', snap => session?.onSnapshot(snap));
+    await socket.timeout(3000).emitWithAck('create', { name: 'C', map });
+    socket.emit('setItems', false);
+    socket.emit('start');
+    const end = Date.now() + seconds * 1000;
+    // start gridi de pistin sonunda olduğundan ilk saniyeler sayılmaz
+    const there = () => session && session.me.kart.startClock > 15 && session.me.kart.trackIdx > at && session.me.kart.trackIdx < at + 150;
+    while (Date.now() < end && !there()) await sleep(100);
+    clearInterval(timer);
+    const reached = !!there(), stats = session.stats;
+    socket.disconnect();
+    return { reached, stats, count: type => events.filter(e => e.type === type).length };
+  };
+
+  console.log('Online parkur (gerçek zamanlı, 100 ms gecikme; yaklaşık 1 dakika)');
+  {
+    const { reached, stats, count } = await drive('candy', track => track.gumballs.at(-1).i + 20, 60);
+    console.log(`    zıplama ${count('bounce')}, düşme ${count('fall')}, sakız ${count('gumball')}, düzeltme en çok ${stats.maxCorrection.toFixed(2)} birim, sert sıçrama ${stats.hardSnaps}`);
+    ok(count('bounce') >= 6 && reached, 'online istemci parkuru, köprüyü ve sakızları geçiyor');
+    ok(stats.hardSnaps === 0, 'tahmin ile sunucu uyumlu: sert sıçrama yok');
+  }
+  console.log('Online Buz Diyarı (gerçek zamanlı, 100 ms gecikme; yaklaşık 1 dakika)');
+  {
+    let onLake = 0;
+    const watch = (k, track, step) => { const q = track.query(k.x, k.z, k.trackIdx); if (inLake(track, q.idx, q.d)) onLake += step; };
+    const { reached, stats, count } = await drive('ice', track => Math.round(track.n * 0.9), 80, watch);
+    console.log(`    buz ${count('ice')}, gölde ${onLake.toFixed(1)} sn, delik ${count('fall')}, kartopu ${count('snow')}, düzeltme en çok ${stats.maxCorrection.toFixed(2)} birim, sert sıçrama ${stats.hardSnaps}`);
+    ok(reached && count('ice') >= 4 && onLake > 1, 'online istemci buzu, gölü ve kartopu yollarını geçiyor');
+    ok(stats.hardSnaps === 0, 'tahmin ile sunucu uyumlu: sert sıçrama yok');
+  }
   await slow.close();
 }
 

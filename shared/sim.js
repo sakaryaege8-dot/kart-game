@@ -103,6 +103,25 @@ const CANDY_CORNERS = [
 const CANDY_PADS = [{ at: 0.132 }, { at: 0.345, risky: true }, { at: 0.69, risky: true }, { at: 0.93 }];
 const CANDY_BOXES = [0.16, 0.39, 0.57, 0.84];
 
+// Buz Diyarı: sağdaki geniş dönüşün (köşe 3–4) içinde donmuş göl var
+const ICE_CORNERS = [
+  [-150, -120, 35],                    // 0: start düzlüğüne giriş
+  [  60, -120, 40],                    // 1-2: çapraz düzlük
+  [ 150,  -60, 40],
+  [ 150,  120, 65],                    // 3-4: geniş dönüş
+  [   0,  120, 65],
+  [   0,   10, 30],                    // 5-7: S virajları
+  [ -60,   10, 28],
+  [ -60,  100, 28],
+  [-155,  100, 35],
+  [-155,   30, 30],                    // 9-11: sol taraftaki kıvrım
+  [-115,  -20, 30],
+  [-150,  -70, 30],
+];
+// göl boyundaki ped ana yolda: güvenli yoldan gidene küçük ödül
+const ICE_PADS = [{ at: 0.07 }, { at: 0.40 }, { at: 0.895 }, { at: 0.935 }];
+const ICE_BOXES = [0.11, 0.186, 0.508, 0.765];
+
 // Haritalar: sunucu ve istemci aynı listeden aynı pisti kurar.
 // pads: hız pedleri (MECH.pad.spots biçiminde), boxRows: eşya kutusu sıraları, record: rekor anahtarı
 const MAPS = {
@@ -120,6 +139,27 @@ const MAPS = {
     jumps: [{ from: 0.213, lanes: [0, 6, -1.5, -6.5, 0], radius: [8, 5.5, 5, 4.5, 4.5] }],
     // kenarsız çikolata köprüsü
     bridges: [{ from: 0.449, to: 0.492, halfWidth: 4.5 }],
+  },
+  ice: {
+    name: 'Buz Diyarı', corners: ICE_CORNERS, start: [-60, -120], record: 'ice1',
+    pads: ICE_PADS, boxRows: ICE_BOXES, theme: 'ice',
+    // kaygan buz: yolun bu parçaları baştan başa buz tutar
+    ice: [{ from: 0.132, to: 0.178 }, { from: 0.52, to: 0.578 }, { from: 0.676, to: 0.738 }, { from: 0.802, to: 0.878 }],
+    // yolda sürücülere karşı yuvarlanan kartopları: from–to arasında to'dan from'a iner; phase: turun neresinden başladığı
+    snowballs: [
+      { from: 0.198, to: 0.292, lane: 4.5, phase: 0 }, { from: 0.198, to: 0.292, lane: -4.5, phase: 0.5 },
+      { from: 0.592, to: 0.668, lane: 0, phase: 0.25 },
+    ],
+    // donmuş göl: dönüşün iç duvarı depth kadar açılır (ramp: açılma boyu). holes / route: at pist üzerindeki yer,
+    // d merkezden dönüşün içine uzaklık. Delikler hep aynı yerde; route usta botların aralarından izlediği yol.
+    lake: {
+      from: 0.30, to: 0.50, ramp: 36, depth: 26,
+      holes: [
+        { at: 0.337, d: 13.5, radius: 4.2 }, { at: 0.362, d: 35, radius: 3.9 }, { at: 0.388, d: 21.3, radius: 3.8 },
+        { at: 0.415, d: 36, radius: 3.7 }, { at: 0.432, d: 13, radius: 3 }, { at: 0.455, d: 29.5, radius: 4 },
+      ],
+      route: [[0.30, 0], [0.325, 22.7], [0.36, 24.6], [0.388, 29], [0.418, 23.4], [0.455, 20.8], [0.485, 10], [0.50, 0]],
+    },
   },
 };
 const DEFAULT_MAP = 'meadow';
@@ -254,7 +294,40 @@ const TRAPS = {
   caramel: { halfLength: 6.5, halfWidth: 4, speed: 0.6 },
   // top: merkezden en çok swing kadar uzaklaşır, bir gidiş geliş period sn; çarpan savrulur
   gumball: { radius: 2.2, swing: 10.5, period: 4.2, push: 15, stun: 0.7, immune: 1.5 },
+  // buz (yoldaki ve göldeki): hareket yönü buruna geç yetişir (grip), fren ve gaz zayıflar, ayağı çekince az yavaşlar;
+  // araç dönmeye geç başlar ve geç bırakır (response), burun fazla savrulur (turn),
+  // düz giderken de buzun izleri burnu sağa sola çeker (sway: rad/sn, swayStep: pist noktası başına dalga)
+  // kartopu: indikçe büyür; drop: turun başında gökten indiği pay (bu sırada ve dağılırken çarpmaz)
+  snowball: { speed: 13, small: 1.2, big: 2.5, weave: 1.5, drop: 0.09, end: 0.97, push: 14, stun: 0.6, immune: 1.5 },
+  ice: { grip: 1.0, brake: 0.3, accel: 0.6, drag: 0.2, response: 3.2, turn: 1.15, sway: 0.5, swayStep: 0.11 },
 };
+const createIce = (track, spots = []) => spots.map(({ from, to }) => ({ from: Math.round(track.n * from), to: Math.round(track.n * to) }));
+// göl (pist verisinin parçası): iç tarafta genişleyen buz, içinde yerleri sabit delikler
+function createLake(track, spec) {
+  if (!spec) return null;
+  const n = track.n, from = Math.round(n * spec.from), to = Math.round(n * spec.to);
+  let bend = 0;
+  for (let k = from; k + 5 <= to; k += 5) bend += angDiff(Math.atan2(track.tx[k + 5], track.tz[k + 5]), Math.atan2(track.tx[k], track.tz[k]));
+  const side = bend > 0 ? -1 : 1;                              // dönüşün içi (pist normali yönünde işaret)
+  const extra = new Float32Array(n), ease = u => { const v = clamp(u, 0, 1); return v * v * (3 - 2 * v); };
+  for (let i = from; i < to; i++) extra[i] = spec.depth * ease((i - from) / spec.ramp) * ease((to - i) / spec.ramp);
+  const holes = spec.holes.map(({ at, d, radius }) => {
+    const i = Math.round(n * at);
+    return { i, d, radius, x: track.px[i] + track.nx[i] * side * d, z: track.pz[i] + track.nz[i] * side * d };
+  });
+  const route = spec.route.map(([at, d]) => [Math.round(n * at), d]);
+  return { from, to, side, extra, holes, route };
+}
+// botların gölden geçiş çizgisi: i noktasında merkezden içeri uzaklık
+function lakeLine(lake, i) {
+  const r = lake.route;
+  for (let k = 1; k < r.length; k++) if (i <= r[k][0]) return lerp(r[k - 1][1], r[k][1], clamp((i - r[k - 1][0]) / (r[k][0] - r[k - 1][0]), 0, 1));
+  return 0;
+}
+const inLake = (track, i, d) => { const l = track.lake; return !!l && i >= l.from && i < l.to && d * l.side > track.roadHalf; };
+const holeAt = (track, x, z) => track.lake?.holes.find(h => Math.hypot(x - h.x, z - h.z) < h.radius);
+// i: pist noktası, d: merkezden uzaklık (yol kenarındaki kar buz sayılmaz)
+const inIce = (track, i, d = 0) => inLake(track, i, d) || (Math.abs(d) <= track.roadHalf && (track.ice || []).some(z => i >= z.from && i < z.to));
 function createGumballs(track, spots = []) {
   return spots.map(({ at, phase }) => {
     const i = Math.round(track.n * at);
@@ -272,19 +345,42 @@ function hitGumballs(s, track, events) {
   if (s.immuneTimer > 0) return;
   for (const ball of track.gumballs || []) {
     const p = gumballAt(ball, s.startClock - goTime());
-    const dx = s.x - p.x, dz = s.z - p.z, d = Math.hypot(dx, dz);
-    const body = vehicleOf(s.vehicle);
-    if (d >= ball.radius + body.wallRadius) continue;
-    // topun dışına ve gittiği yöne savrulur; ağır araç daha az uçar
-    let vx = (d > 1e-4 ? dx / d : -ball.tx) * G.push + ball.nx * p.speed * 0.4 + Math.sin(s.moveDir) * s.speed * 0.25;
-    let vz = (d > 1e-4 ? dz / d : -ball.tz) * G.push + ball.nz * p.speed * 0.4 + Math.cos(s.moveDir) * s.speed * 0.25;
-    const heavy = 1 / Math.sqrt(body.weight);
-    vx *= heavy; vz *= heavy;
-    const sg = vx * Math.sin(s.heading) + vz * Math.cos(s.heading) >= 0 ? 1 : -1;
-    s.speed = sg * Math.hypot(vx, vz); s.moveDir = Math.atan2(sg * vx, sg * vz);
-    Object.assign(s, { stunTimer: G.stun, immuneTimer: G.stun + G.immune, drifting: false, bigActive: false, miniTimer: 0 });
-    events.push({ type: 'gumball' });
-    return;
+    if (smash(s, { ...p, radius: ball.radius, tx: ball.tx, tz: ball.tz }, ball.nx * p.speed, ball.nz * p.speed, G, 'gumball', events)) return;
+  }
+}
+// yuvarlanan topa çarpma: topun dışına ve gittiği yöne (bvx, bvz) savrulur; ağır araç daha az uçar
+function smash(s, ball, bvx, bvz, G, type, events) {
+  const dx = s.x - ball.x, dz = s.z - ball.z, d = Math.hypot(dx, dz);
+  const body = vehicleOf(s.vehicle);
+  if (d >= ball.radius + body.wallRadius) return false;
+  let vx = (d > 1e-4 ? dx / d : -ball.tx) * G.push + bvx * 0.4 + Math.sin(s.moveDir) * s.speed * 0.25;
+  let vz = (d > 1e-4 ? dz / d : -ball.tz) * G.push + bvz * 0.4 + Math.cos(s.moveDir) * s.speed * 0.25;
+  const heavy = 1 / Math.sqrt(body.weight);
+  vx *= heavy; vz *= heavy;
+  const sg = vx * Math.sin(s.heading) + vz * Math.cos(s.heading) >= 0 ? 1 : -1;
+  s.speed = sg * Math.hypot(vx, vz); s.moveDir = Math.atan2(sg * vx, sg * vz);
+  Object.assign(s, { stunTimer: G.stun, immuneTimer: G.stun + G.immune, drifting: false, bigActive: false, miniTimer: 0 });
+  events.push({ type });
+  return true;
+}
+const createSnowballs = (track, spots = []) => spots.map(({ from, to, lane, phase }) =>
+  ({ from: Math.round(track.n * from), to: Math.round(track.n * to), lane, phase }));
+// kartopunun yarış saatine göre yeri (sakızlar gibi yalnızca zamana bağlı)
+function snowballAt(track, ball, time) {
+  const G = TRAPS.snowball, length = ball.to - ball.from;
+  const u = ((time * G.speed / length + ball.phase) % 1 + 1) % 1;
+  const along = ball.to - u * length, i = Math.floor(along), f = along - i;
+  const lane = ball.lane + Math.sin(u * TAU * 2) * G.weave;
+  const x = lerp(track.px[i], track.px[i + 1], f) + track.nx[i] * lane, z = lerp(track.pz[i], track.pz[i + 1], f) + track.nz[i] * lane;
+  const fall = Math.max(0, 1 - u / G.drop);
+  return { x, z, u, i, along, lane, tx: track.tx[i], tz: track.tz[i], radius: lerp(G.small, G.big, u), y: 9 * fall * fall, live: u >= G.drop && u < G.end };
+}
+function hitSnowballs(s, track, events) {
+  const G = TRAPS.snowball;
+  for (const ball of track.snowballs || []) {
+    if (s.immuneTimer > 0) return;
+    const p = snowballAt(track, ball, s.startClock - goTime());
+    if (p.live) smash(s, p, -p.tx * G.speed, -p.tz * G.speed, G, 'snow', events);
   }
 }
 function createCanes(track, spots = []) {
@@ -343,7 +439,9 @@ function createEdge(track) {
   }
   return edge;
 }
-const edgeAt = (track, i) => track.edge ? track.edge[i] : track.wallDist;
+// side: merkezin hangi yanı (d'nin işareti); gölün olduğu yanda duvar daha uzaktadır
+const edgeAt = (track, i, side = 0) => (track.edge ? track.edge[i] : track.wallDist)
+  + (track.lake && side && Math.sign(side) === track.lake.side ? track.lake.extra[i] : 0);
 // pist noktası bir bölümün (yolun olmadığı ya da kenarsız olduğu yer) içinde mi
 const sectionAt = (track, i) => (track.sections || []).find(s => i >= s.from && i < s.to);
 const airborne = k => k.jumpTime > 0 || k.fallTimer > 0;
@@ -391,7 +489,7 @@ function resetKart(s, track, slot) {
     speed: 0, slip: 0, trackIdx: i, offroad: false,
     drifting: false, driftDir: 0, driftTime: 0, driftHitWall: false, driftLatch: false,
     miniTimer: 0, bar: 0, bigActive: false, boostExtra: 0, filling: false,
-    draft: 0, draftTimer: 0, padTimer: 0, sticky: false,
+    draft: 0, draftTimer: 0, padTimer: 0, sticky: false, icy: false, yaw: 0,
     y: 0, jumpTime: 0, fallTimer: 0, fallSection: 0,
     prevTurbo: false,
     // start: startResult = 'none' | 'armed' | 'cancelled' | 'normal' | 'blown'
@@ -431,17 +529,18 @@ function launch(s, track, section, align, events) {
     drifting: false, bigActive: false, miniTimer: 0, filling: false, sticky: false });
   events.push({ type: 'bounce' });
 }
+// section yoksa göl deliğine düşülmüştür (fallSection -1)
 function startFall(s, track, section, events) {
-  Object.assign(s, { jumpTime: 0, y: 0, fallTimer: JUMP.fallTime, fallSection: track.sections.indexOf(section),
+  Object.assign(s, { jumpTime: 0, y: 0, fallTimer: JUMP.fallTime, fallSection: section ? track.sections.indexOf(section) : -1,
     drifting: false, bigActive: false, miniTimer: 0, startBoostTimer: 0, padTimer: 0, draftTimer: 0, boostExtra: 0, filling: false, sticky: false });
-  events.push({ type: 'fall' });
+  events.push(section ? { type: 'fall' } : { type: 'fall', hole: true });
 }
 function advance(s, track, dt) {
   s.x += Math.sin(s.moveDir) * s.speed * dt;
   s.z += Math.cos(s.moveDir) * s.speed * dt;
   const q = track.query(s.x, s.z, s.trackIdx);
   s.trackIdx = q.idx;
-  const over = Math.abs(q.d) - (track.wallDist - 1);     // havada da pist alanının dışına çıkılmaz
+  const over = Math.abs(q.d) - (Math.max(track.wallDist, edgeAt(track, q.idx, q.d)) - 1);     // havada da pist alanının dışına çıkılmaz
   if (over > 0) { s.x -= q.nx * Math.sign(q.d) * over; s.z -= q.nz * Math.sign(q.d) * over; }
   return q;
 }
@@ -468,8 +567,9 @@ function stepFall(s, dt, track, events) {
   const q = advance(s, track, dt);
   s.y = -Math.min(5, 9 * t * t);
   if (s.fallTimer > 0) return events;
-  // bölümün başında yeniden belirir
-  const i = (track.sections[s.fallSection].from - JUMP.respawnBack + track.n) % track.n;
+  // bölümün (ya da gölün) başında yeniden belirir
+  const start = s.fallSection < 0 ? track.lake.from : track.sections[s.fallSection].from;
+  const i = (start - JUMP.respawnBack + track.n) % track.n;
   const lane = clamp(q.d, -3, 3), heading = Math.atan2(track.tx[i], track.tz[i]);
   Object.assign(s, { x: track.px[i] + track.nx[i] * lane, z: track.pz[i] + track.nz[i] * lane, trackIdx: i,
     heading, moveDir: heading, speed: JUMP.respawnSpeed, slip: 0, y: 0, immuneTimer: JUMP.respawnImmune, stunTimer: 0, pullX: 0, pullZ: 0 });
@@ -533,7 +633,11 @@ function stepKart(s, inp, dt, track, baseCfg) {
 
   const here = track.query(s.x, s.z, s.trackIdx);
   s.trackIdx = here.idx;
-  s.offroad = Math.abs(here.d) > track.roadHalf;
+  s.offroad = Math.abs(here.d) > track.roadHalf && !inLake(track, here.idx, here.d);
+  const icy = inIce(track, here.idx, here.d);
+  if (icy && !s.icy && s.speed > 8) events.push({ type: 'ice' });
+  s.icy = icy;
+  const ice = TRAPS.ice;
 
   // ---- drift başlat / bitir ----
   if (!inp.drift) s.driftLatch = false;
@@ -571,6 +675,10 @@ function stepKart(s, inp, dt, track, baseCfg) {
   } else {
     turn = inp.steer * cfg.turnRate * speedFactor * (s.speed < 0 ? -1 : 1);
   }
+  if (icy) {
+    s.yaw += (turn * ice.turn - s.yaw) * Math.min(1, ice.response * dt);
+    turn = s.yaw + Math.sin(here.idx * ice.swayStep) * ice.sway * clamp(absSpeed / cfg.maxSpeed, 0, 1);
+  } else s.yaw = turn;
   s.heading += turn * steerMul * dt;
 
   // ---- turbo ----
@@ -612,22 +720,23 @@ function stepKart(s, inp, dt, track, baseCfg) {
   }
   const gas = inp.throttle || boosting;
   if (inp.brake && !boosting) {
-    if (s.speed > 0.5) s.speed -= F.brake * dt;
+    if (s.speed > 0.5) s.speed -= F.brake * (icy ? ice.brake : 1) * dt;
     else s.speed = Math.max(-F.reverseMax * (s.offroad ? 0.6 : 1), s.speed - F.reverseAccel * dt);
   } else if (gas) {
     if (s.speed < 0) s.speed = Math.min(0, s.speed + F.brake * dt);
     else if (s.speed < maxNow) {
       const mul = (s.bigActive || s.startBoostTimer > 0 || s.padTimer > 0) ? F.bigAccelMul
         : (boosting || s.draftTimer > 0) ? F.miniAccelMul : 1;
-      s.speed = Math.min(maxNow, s.speed + F.accel * mul * accelMul * dt * (1 - 0.6 * s.speed / maxNow));
+      s.speed = Math.min(maxNow, s.speed + F.accel * mul * accelMul * (icy ? ice.accel : 1) * dt * (1 - 0.6 * s.speed / maxNow));
     }
   } else if (!stunned) {
-    const drag = F.coastDrag * dt * (s.offroad ? 2 : 1);
+    const drag = F.coastDrag * dt * (s.offroad ? 2 : 1) * (icy ? ice.drag : 1);
     s.speed = Math.abs(s.speed) <= drag ? 0 : s.speed - Math.sign(s.speed) * drag;
   }
 
   // ---- tutuş / kayma ----
-  const grip = stunned ? EFFECT.stunGrip : s.drifting ? lerp(F.gripNormal * 0.6, F.gripDriftMin, cfg.driftSlip) : F.gripNormal;
+  const dryGrip = stunned ? EFFECT.stunGrip : s.drifting ? lerp(F.gripNormal * 0.6, F.gripDriftMin, cfg.driftSlip) : F.gripNormal;
+  const grip = icy ? Math.min(dryGrip, ice.grip) : dryGrip;
   if (Math.abs(s.speed) < 0.5) s.moveDir = s.heading;
   else s.moveDir += angDiff(s.heading, s.moveDir) * Math.min(1, grip * dt);
   s.slip = angDiff(s.heading, s.moveDir);
@@ -650,6 +759,7 @@ function stepKart(s, inp, dt, track, baseCfg) {
   }
 
   hitGumballs(s, track, events);
+  hitSnowballs(s, track, events);
 
   // ---- bölümler: yolun bittiği yerde zıpla; boşluğa ya da köprünün dışına çıkan düşer ----
   const c = track.query(s.x, s.z, s.trackIdx);
@@ -669,8 +779,11 @@ function stepKart(s, inp, dt, track, baseCfg) {
     return events;
   }
 
+  // ---- göl delikleri ----
+  if (inLake(track, c.idx, c.d) && holeAt(track, s.x, s.z)) { startFall(s, track, null, events); return events; }
+
   // ---- duvar ----
-  const limit = edgeAt(track, c.idx) - vehicleOf(s.vehicle).wallRadius;
+  const limit = edgeAt(track, c.idx, c.d) - vehicleOf(s.vehicle).wallRadius;
   if (Math.abs(c.d) > limit) {
     const sg = Math.sign(c.d);
     bounceOff(s, c.nx * sg, c.nz * sg, Math.abs(c.d) - limit, events);
@@ -762,6 +875,7 @@ const BOTS = {
   count: 7,                  // rakip sayısı (toplam 8 araba)
   skill: [0.88, 0.99],       // düz yolda azami hızın ne kadarını kullandıkları (en yavaş, en hızlı)
   driftSkill: 0.90,          // bu becerinin üstündekiler drift yapar
+  lakeSkill: 0.93,           // bu becerinin üstündekiler göl kestirmesini dener (iki kez düşen vazgeçer)
   boostStartChance: 0.5,     // süper kalkış denemesi olasılığı
   blowupChance: 0.07,        // motor patlatma olasılığı
 };
@@ -908,8 +1022,26 @@ function botInput(bot, kart, track, baseCfg, dt, others, portal) {
     lane = clamp(there > 0 ? there - 7.5 : there + 7.5, -7.5, 7.5);
     break;
   }
+  // kartopu üstüne geliyor: buluşacakları yerde öteki yandan geç
+  for (const ball of track.snowballs || []) {
+    const now = kart.startClock - goTime(), p = snowballAt(track, ball, now);
+    const gap = p.along - i;
+    if (gap < -2 || gap > 55) continue;
+    const there = snowballAt(track, ball, now + Math.max(0, gap) / (Math.max(10, speed) + TRAPS.snowball.speed));
+    if (!there.live || Math.abs(lane - there.lane) > 5.5) continue;
+    lane = clamp(there.lane + (there.lane > 0 || (there.lane === 0 && bot.lane < 0) ? -6.5 : 6.5), -7.5, 7.5);
+  }
   if (narrow) lane = bot.lane * 0.2;
   const t = (i + look) % n;
+  // göl kestirmesi: usta botlar deliklerin arasından geçer
+  const lake = track.lake;
+  const shortcut = !!lake && bot.skill >= BOTS.lakeSkill && bot.falls < 2 && i >= lake.from - 20 && i < lake.to - 24;
+  if (shortcut) {                                              // buzda geç dönüldüğü için daha ileriye bakılır
+    // zayıf botlar çizgiden daha çok şaşar, ara sıra deliğe düşer
+    const miss = Math.sin(Math.floor(kart.startClock / 17) * 12.9898 + bot.lane * 78.233) * (1.02 - bot.skill) * 60 * 0.5 ** bot.falls;
+    // iç duvar henüz açılmamışken duvara nişan alınmaz
+    lane = Math.min(lakeLine(lake, t + 12) + miss, edgeAt(track, (i + 6) % n, lake.side) - 3) * lake.side;
+  }
   let want = Math.atan2(track.px[t] + track.nx[t] * lane - kart.x, track.pz[t] + track.nz[t] * lane - kart.z);
   if (portal) {
     const toPortal = Math.atan2(portal.x - kart.x, portal.z - kart.z);
@@ -925,14 +1057,16 @@ function botInput(bot, kart, track, baseCfg, dt, others, portal) {
     const bend = Math.abs(angDiff(headingAt(track, i + k + 10), headingAt(track, i + k)));
     if (bend < 0.05) continue;
     const radius = 10 / bend;
-    const vc = cfg.turnRate * 0.6 * radius * bot.skill;
+    const slick = inIce(track, (i + k + 5) % n) ? 0.72 : 1;      // buzlu viraja daha yavaş girilir
+    const vc = cfg.turnRate * 0.6 * radius * bot.skill * slick;
     allowed = Math.min(allowed, Math.sqrt(vc * vc + F.brake * k));
   }
 
   // drift: uzun virajlarda
   const here = track.query(kart.x, kart.z, i);
   const longBend = bendAhead(track, i, 4, 34);
-  if (bot.skill >= BOTS.driftSkill && !narrow) {
+  const slippery = shortcut || [0, 12, 24].some(k => inIce(track, (i + k) % n));
+  if (bot.skill >= BOTS.driftSkill && !narrow && (!slippery || kart.drifting)) {
     if (!kart.drifting) {
       if (Math.abs(longBend) > 1.0 && speed > cfg.maxSpeed * 0.6 && Math.abs(here.d) < track.roadHalf - 2) {
         inp.drift = !portal;
@@ -953,18 +1087,22 @@ function botInput(bot, kart, track, baseCfg, dt, others, portal) {
     const amount = omega * kart.driftDir / (cfg.turnRate * 0.75);
     inp.steer = clamp((amount - 0.8) / 0.5, -1, 1) * kart.driftDir;
   } else {
-    inp.steer = clamp(angDiff(want, kart.heading) * 4, -1, 1);
+    // buzda araç geç döner: burnu gidiş yönünün ötesine çevirerek telafi et
+    const aim = kart.icy ? want + angDiff(want, kart.moveDir) * (shortcut ? 1 : 0.7) : want;
+    // buzda dönüş geç bittiği için burnun gideceği yer hesaba katılır
+    const nose = kart.icy ? kart.heading + kart.yaw * 0.25 : kart.heading;
+    inp.steer = clamp(angDiff(aim, nose) * 4, -1, 1);
   }
 
   // turbo: bar doluysa ve önü düzse
   const turn40 = Math.abs(bendAhead(track, i, 0, 55));
   if (!bot.turbo && kart.bar >= F.bigThreshold && turn40 < 0.35 && !kart.drifting) bot.turbo = true;
   else if (bot.turbo && (turn40 > 0.6 || kart.bar <= 0)) bot.turbo = false;
-  if (narrow) bot.turbo = false;
+  if (narrow || slippery) bot.turbo = false;
   inp.turbo = bot.turbo;
 
   const cap = Math.min(allowed, cfg.maxSpeed * bot.skill * (1 + kart.boostExtra));
-  inp.throttle = speed < cap;
+  inp.throttle = speed < (shortcut ? Math.min(cap, cfg.maxSpeed * 0.94) : cap);   // gölde biraz temkinli
   inp.brake = speed > allowed + 3;
   return inp;
 }
@@ -1062,7 +1200,7 @@ function collideKarts(karts, track) {
   const keepInside = k => {
     const q = track.query(k.x, k.z, k.trackIdx);
     if (sectionAt(track, q.idx)) return;       // kenarsız yerde rakip aşağı itilebilir
-    const over = Math.abs(q.d) - (edgeAt(track, q.idx) - vehicleOf(k.vehicle).wallRadius);
+    const over = Math.abs(q.d) - (edgeAt(track, q.idx, q.d) - vehicleOf(k.vehicle).wallRadius);
     if (over > 0) { k.x -= q.nx * Math.sign(q.d) * over; k.z -= q.nz * Math.sign(q.d) * over; }
   };
   const setVelocity = (k, vx, vz) => {
@@ -1157,6 +1295,9 @@ function createMapTrack(id) {
   track.canes = createCanes(track, map.canes);
   track.caramel = createCaramel(track, map.caramel);
   track.gumballs = createGumballs(track, map.gumballs);
+  track.snowballs = createSnowballs(track, map.snowballs);
+  track.ice = createIce(track, map.ice);
+  track.lake = createLake(track, map.lake);
   track.sections = createSections(track, map);
   track.edge = createEdge(track);
   return track;
@@ -1169,7 +1310,7 @@ const decodeInput = b => ({ throttle: !!(b & 1), brake: !!(b & 2), steer: (b & 4
 
 export { ITEMS, ITEM, EFFECT } from './items.js';
 export {
-  MECH, createPads, TRAPS, inCaramel, gumballAt, JUMP, sectionAt, edgeAt,
+  MECH, createPads, TRAPS, inCaramel, inIce, inLake, holeAt, gumballAt, snowballAt, JUMP, sectionAt, edgeAt,
   VEHICLES, vehicleOf, cleanVehicle, vehicleCfg,
   encodeInput, decodeInput,
   TUNABLES, F, START, goTime, defaultTuning, TAU, clamp, lerp, angDiff,

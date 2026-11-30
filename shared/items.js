@@ -85,8 +85,11 @@ function knock(k, nx, nz, push, keep) {
   setVelocity(k, Math.sin(k.moveDir) * k.speed * keep + nx * push, Math.cos(k.moveDir) * k.speed * keep + nz * push);
 }
 // noktayı duvarların içinde tutar
-function insideTrack(track, x, z, hint, margin) {
-  const q = track.query(x, z, hint), over = Math.abs(q.d) - ((track.edge ? track.edge[q.idx] : track.wallDist) - margin);
+// open: göl gibi genişleyen kenarlar da pist sayılır
+function insideTrack(track, x, z, hint, margin, open = true) {
+  const q = track.query(x, z, hint);
+  const wide = open && track.lake && Math.sign(q.d) === track.lake.side ? track.lake.extra[q.idx] : 0;
+  const over = Math.abs(q.d) - ((track.edge ? track.edge[q.idx] : track.wallDist) + wide - margin);
   return over > 0 ? { x: x - q.nx * Math.sign(q.d) * over, z: z - q.nz * Math.sign(q.d) * over } : { x, z };
 }
 
@@ -151,7 +154,7 @@ function stepItems(world, inputs, dt, track, events, ctx) {
       addHazard('beam', car.id, k.x, k.z, 0.35, { x2: end.x, z2: end.z });
       if (best && vulnerable(best)) { best.kart.shrinkTimer = ITEM.shrinkTime; hit(best, car.id, item); }
     } else if (item === 'portal') {
-      const p = insideTrack(track, k.x + fx * ITEM.portalAhead, k.z + fz * ITEM.portalAhead, k.trackIdx, track.wallDist - track.roadHalf + 2);
+      const p = insideTrack(track, k.x + fx * ITEM.portalAhead, k.z + fz * ITEM.portalAhead, k.trackIdx, track.wallDist - track.roadHalf + 2, false);
       addHazard('portal', car.id, p.x, p.z, ITEM.portalLife);
     } else if (item === 'blackhole') {
       const p = insideTrack(track, k.x - fx * ITEM.holeBehind, k.z - fz * ITEM.holeBehind, k.trackIdx, 2);
@@ -242,6 +245,7 @@ function teleport(world, car, track, ctx, state) {
     if ((track.sections || []).some(s => i > s.from - 35 && i < s.to + 10)) continue;
     // tuzakların içine ya da dibine ışınlama
     if ([...(track.canes || []), ...(track.caramel || []), ...(track.gumballs || [])].some(o => Math.abs(o.i - i) < 30)) continue;
+    if ((track.snowballs || []).some(o => i > o.from - 10 && i < o.to + 10)) continue;
     if (world.cars.some(c => c !== car && Math.hypot(c.kart.x - track.px[i], c.kart.z - track.pz[i]) < 9)) continue;
     target = i;
   }

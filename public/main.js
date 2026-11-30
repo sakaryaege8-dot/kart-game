@@ -477,7 +477,10 @@ function handleEvents(events) {
     if (ev.type === 'mini') { flashText = 'mini turbo'; flashTimer = 0.6; }
     if (ev.type === 'pad') { flashText = 'hız pedi'; flashTimer = 0.6; }
     if (ev.type === 'gumball' && ev.car === session.me.id) { flashText = 'sakız çarptı!'; flashTimer = 1.1; view.shake(0.55); }
-    if (ev.type === 'fall' && ev.car === session.me.id) { flashText = 'düştün!<small>bölümün başından devam</small>'; flashTimer = 2; }
+    if (ev.type === 'snow') view.snowBurst(ev.car);
+    if (ev.type === 'snow' && ev.car === session.me.id) { flashText = 'kartopu çarptı!'; flashTimer = 1.1; view.shake(0.55); }
+    if (ev.type === 'ice' && ev.car === session.me.id) { flashText = 'buz! kaygan zemin'; flashTimer = 0.8; }
+    if (ev.type === 'fall' && ev.car === session.me.id) { flashText = ev.hole ? 'buz deliği!<small>gölün başından devam</small>' : 'düştün!<small>bölümün başından devam</small>'; flashTimer = 2; }
     if (ev.type === 'caramel' && ev.car === session.me.id) { flashText = 'yapışkan karamel!'; flashTimer = 0.9; }
     if (ev.type === 'draft') { flashText = 'rüzgar koridoru!'; flashTimer = 0.9; }
     if (ev.type === 'startBoost') { flashText = 'süper kalkış!'; flashTimer = 1.0; }
@@ -581,6 +584,20 @@ function drawMapBase() {
   g.strokeStyle = '#ffb21f'; g.lineWidth = 5; g.beginPath();
   g.moveTo(x0 - track.nx[0] * h, z0 - track.nz[0] * h); g.lineTo(x0 + track.nx[0] * h, z0 + track.nz[0] * h); g.stroke();
   const spot = (x, z) => [mapView.ox + x * k, mapView.oz + z * k];
+  if (track.lake) { // donmuş göl ve delikleri
+    const l = track.lake, at = (i, d) => [mapView.ox + (track.px[i] + track.nx[i] * l.side * d) * k, mapView.oz + (track.pz[i] + track.nz[i] * l.side * d) * k];
+    g.beginPath();
+    for (let i = l.from; i < l.to; i++) g[i > l.from ? 'lineTo' : 'moveTo'](...at(i, track.roadHalf));
+    for (let i = l.to - 1; i >= l.from; i--) g.lineTo(...at(i, track.wallDist + l.extra[i]));
+    g.fillStyle = '#7cc9ee'; g.fill();
+    g.fillStyle = '#0c2f55';
+    for (const h of l.holes) { g.beginPath(); g.arc(mapView.ox + h.x * k, mapView.oz + h.z * k, Math.max(2.5, h.radius * k), 0, Math.PI * 2); g.fill(); }
+  }
+  for (const z of track.ice) { // buzlu parçalar
+    g.beginPath();
+    for (let i = z.from; i < z.to; i++) g[i > z.from ? 'lineTo' : 'moveTo'](...spot(track.px[i], track.pz[i]));
+    g.strokeStyle = '#a6ecff'; g.lineWidth = track.roadHalf * 2 * k; g.stroke();
+  }
   g.fillStyle = '#d98a1f'; // karamel
   for (const p of track.caramel) { g.beginPath(); g.arc(...spot(p.x, p.z), 6, 0, Math.PI * 2); g.fill(); }
   g.strokeStyle = '#ff4d6d'; g.lineWidth = 5; // devrilmiş şeker
@@ -599,6 +616,12 @@ function drawMapBase() {
   for (const b of track.gumballs) {
     g.beginPath(); g.moveTo(...spot(b.x - b.nx * track.roadHalf, b.z - b.nz * track.roadHalf));
     g.lineTo(...spot(b.x + b.nx * track.roadHalf, b.z + b.nz * track.roadHalf)); g.stroke();
+  }
+  g.strokeStyle = '#ffffff'; g.lineWidth = 3; g.setLineDash([2, 5]); // kartopu yolları
+  for (const b of track.snowballs) {
+    g.beginPath();
+    for (let i = b.from; i < b.to; i++) g[i > b.from ? 'lineTo' : 'moveTo'](...spot(track.px[i] + track.nx[i] * b.lane, track.pz[i] + track.nz[i] * b.lane));
+    g.stroke();
   }
   g.setLineDash([]);
   g.fillStyle = '#4ff2ff'; // hız pedleri

@@ -1,6 +1,6 @@
 // Pist tuzaklarının görünümü: devrilmiş şeker kamışları ve karamel göletleri (yerleri pist verisinden).
 import * as THREE from 'three';
-import { gumballAt, goTime } from '/shared/sim.js';
+import { gumballAt, snowballAt, goTime, TRAPS } from '/shared/sim.js';
 import { toon, bake, addOutline } from './toon.js';
 
 const RIVER = { jump: [0x5a2c12, 0x77401f], bridge: [0xd62a68, 0xee4f86] };   // çikolata nehri / çilek sosu
@@ -39,6 +39,204 @@ export function buildGumballs(level, track) {
       mesh.rotation.z = p.d / ball.radius;   // yuvarlanma
     }
   };
+}
+
+// yolda sürücüye doğru yuvarlanan kartopları ve girişteki uyarı tabelaları; dönen fonksiyon her karede yarış saatiyle çağrılır
+export function buildSnowballs(level, track) {
+  const balls = (track.snowballs || []).map(ball => {
+    const parts = [new THREE.Mesh(new THREE.IcosahedronGeometry(1, 3), toon(0xf6fbff, { emissive: 0x1a2836 }))];
+    // kabartılar dönüşü görünür kılar
+    for (let s = 0; s < 16; s++) {
+      const y = 1 - (s + 0.5) / 8, a = s * 2.4, flat = Math.sqrt(1 - y * y);
+      const lump = new THREE.Mesh(new THREE.IcosahedronGeometry(s % 3 ? 0.24 : 0.34, 1), toon(s % 2 ? 0xa9d4f5 : 0xffffff, { emissive: 0x122030 }));
+      lump.position.set(Math.cos(a) * flat, y, Math.sin(a) * flat).multiplyScalar(0.86);
+      parts.push(lump);
+    }
+    const mesh = bake(parts, 0.07);
+    const group = new THREE.Group(); group.add(mesh); level.add(group);
+    // yerdeki gölge: top gökten inerken nereye düşeceğini gösterir
+    const shadow = new THREE.Mesh(new THREE.CircleGeometry(1, 24).rotateX(-Math.PI / 2),
+      new THREE.MeshBasicMaterial({ color: 0x14253f, transparent: true, opacity: 0.35, depthWrite: false }));
+    level.add(shadow);
+    return { ball, group, mesh, shadow };
+  });
+  // tabela: her kartopu yolunun girişinde, iki yanda
+  const runs = [...new Set((track.snowballs || []).map(b => b.from))];
+  if (runs.length) {
+    const cv = document.createElement('canvas'); cv.width = cv.height = 256;
+    const g = cv.getContext('2d');
+    g.lineJoin = 'round';
+    g.beginPath(); g.moveTo(128, 16); g.lineTo(244, 232); g.lineTo(12, 232); g.closePath();
+    g.fillStyle = '#ffd23f'; g.fill(); g.lineWidth = 16; g.strokeStyle = '#e5243b'; g.stroke();
+    g.beginPath(); g.arc(128, 158, 50, 0, Math.PI * 2); g.fillStyle = '#ffffff'; g.fill(); g.lineWidth = 9; g.strokeStyle = '#1b1f3a'; g.stroke();
+    g.beginPath(); g.arc(112, 142, 11, 0, Math.PI * 2); g.arc(148, 172, 8, 0, Math.PI * 2); g.fillStyle = '#a9d4f5'; g.fill();
+    const texture = new THREE.CanvasTexture(cv); texture.colorSpace = THREE.SRGBColorSpace; texture.anisotropy = 4;
+    const face = new THREE.MeshBasicMaterial({ map: texture, transparent: true, side: THREE.DoubleSide });
+    for (const from of runs) for (const side of [1, -1]) {
+      const i = from - 4, o = side * (track.wallDist + 1.6);
+      const sign = new THREE.Mesh(new THREE.PlaneGeometry(3.4, 3.4), face);
+      sign.position.set(track.px[i] + track.nx[i] * o, 2.9, track.pz[i] + track.nz[i] * o);
+      sign.rotation.y = Math.atan2(track.tx[i], track.tz[i]) + Math.PI;
+      level.add(sign);
+    }
+  }
+  return clock => {
+    for (const { ball, group, mesh, shadow } of balls) {
+      const p = snowballAt(track, ball, clock - goTime());
+      const end = TRAPS.snowball.end, gone = p.u < end ? 1 : (1 - p.u) / (1 - end);   // sonda dağılıp küçülür
+      const r = p.radius * Math.max(0.01, gone);
+      group.position.set(p.x, p.y + r, p.z); group.rotation.y = Math.atan2(-p.tx, -p.tz); group.scale.setScalar(r);
+      mesh.rotation.x = (ball.to - p.along) / 1.8;   // yuvarlanma
+      shadow.position.set(p.x, 0.1, p.z); shadow.scale.setScalar(r * 1.05);
+    }
+  };
+}
+
+// buz yüzeyi dokusu: parlama çizgileri ve ince çatlaklar
+function iceTexture(base, crack) {
+  const cv = document.createElement('canvas'); cv.width = cv.height = 256;
+  const g = cv.getContext('2d');
+  g.fillStyle = base; g.fillRect(0, 0, 256, 256);
+  let seed = 11;
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  // doku kenarlarda kesintisiz tekrar etsin diye her çizim komşu karelere de yapılır
+  const wrapped = draw => { for (const dx of [-256, 0, 256]) for (const dy of [-256, 0, 256]) { g.save(); g.translate(dx, dy); draw(); g.restore(); } };
+  for (let k = 0; k < 14; k++) {
+    const x = rnd() * 256, y = rnd() * 256, len = 30 + rnd() * 70, width = 3 + rnd() * 12;
+    wrapped(() => { g.strokeStyle = `rgba(255,255,255,${0.25 + (k % 3) * 0.18})`; g.lineWidth = width; g.lineCap = 'round'; g.beginPath(); g.moveTo(x, y); g.lineTo(x + len * 0.45, y - len); g.stroke(); });
+  }
+  for (let k = 0; k < 9; k++) {
+    const path = [[rnd() * 256, rnd() * 256]];
+    for (let s = 0; s < 4; s++) { const [x, y] = path[s]; path.push([x + (rnd() - 0.5) * 60, y + (rnd() - 0.5) * 60]); }
+    wrapped(() => { g.strokeStyle = crack; g.lineWidth = 1.6; g.beginPath(); path.forEach(([x, y], s) => g[s ? 'lineTo' : 'moveTo'](x, y)); g.stroke(); });
+  }
+  const texture = new THREE.CanvasTexture(cv);
+  texture.colorSpace = THREE.SRGBColorSpace; texture.wrapS = texture.wrapT = THREE.RepeatWrapping; texture.anisotropy = 4;
+  return texture;
+}
+
+// donmuş göl: iç tarafta genişleyen buz, sabit delikler ve girişten önce uyarı tabelası
+export function buildLake(level, track) {
+  const lake = track.lake;
+  if (!lake) return;
+  const { side } = lake, n = track.n;
+  const world = (i, d) => [track.px[i] + track.nx[i] * side * d, track.pz[i] + track.nz[i] * side * d];
+  const pos = [], uv = [], COLS = 10;
+  for (let i = lake.from; i < lake.to; i++) {
+    const j = (i + 1) % n;
+    const at = (k, col) => track.roadHalf + (track.wallDist + lake.extra[k] - track.roadHalf) * col / COLS;
+    for (let col = 0; col < COLS; col++) {
+      const corners = [[i, col], [i, col + 1], [j, col], [i, col + 1], [j, col + 1], [j, col]];
+      for (const [k, c] of corners) {
+        const [x, z] = world(k, at(k, c));
+        pos.push(x, 0.062, z); uv.push(x / 22, z / 22);
+      }
+    }
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  geometry.computeVertexNormals();
+  // normaller her zaman yukarı baksın (dönüş yönüne göre üçgen sırası değişir)
+  const normals = geometry.attributes.normal;
+  for (let v = 0; v < normals.count; v++) normals.setXYZ(v, 0, 1, 0);
+  const sheet = new THREE.Mesh(geometry, toon(0xffffff, { map: iceTexture('#6fbfe8', 'rgba(225,248,255,.8)'), emissive: 0x08283c, side: THREE.DoubleSide }));
+  sheet.receiveShadow = true; level.add(sheet);
+  // delikler: tırtıklı beyaz kenar, koyu su, yüzen buz parçaları
+  let seed = 23;
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const rimPaint = new THREE.MeshBasicMaterial({ color: 0xffffff }), deepPaint = new THREE.MeshBasicMaterial({ color: 0x0b2c52 });
+  const waterPaint = new THREE.MeshBasicMaterial({ color: 0x1b5c8f });
+  for (const hole of lake.holes) {
+    const jagged = (inner, outer, y, paint) => {
+      const shape = new THREE.Shape(), STEPS = 22;
+      for (let s = 0; s < STEPS; s++) {
+        const a = s / STEPS * Math.PI * 2, r = hole.radius * (s % 2 ? inner : outer) * (0.97 + rnd() * 0.06);
+        shape[s ? 'lineTo' : 'moveTo'](Math.cos(a) * r, Math.sin(a) * r);
+      }
+      const m = new THREE.Mesh(new THREE.ShapeGeometry(shape).rotateX(-Math.PI / 2), paint);
+      m.position.set(hole.x, y, hole.z); level.add(m);
+    };
+    jagged(1.12, 1.34, 0.075, rimPaint);
+    jagged(0.96, 1.08, 0.085, waterPaint);
+    jagged(0.68, 0.8, 0.095, deepPaint);
+    const chunks = [[0.45, 0.2, 0.9], [-0.35, -0.4, 0.7], [-0.2, 0.5, 0.5]].map(([x, z, s]) => {
+      const m = new THREE.Mesh(new THREE.CylinderGeometry(s, s * 1.1, 0.3, 5), toon(0xd6f4ff, { emissive: 0x123c55 }));
+      m.position.set(x * hole.radius, 0.14, z * hole.radius); m.rotation.y = rnd() * 6; return m;
+    });
+    const floating = bake(chunks, 0.06); floating.position.set(hole.x, 0, hole.z); level.add(floating);
+  }
+  // uyarı tabelası: gölden önce, yolun dış tarafında
+  const cv = document.createElement('canvas'); cv.width = 512; cv.height = 192;
+  const g = cv.getContext('2d');
+  g.fillStyle = '#ffd23f'; g.fillRect(0, 0, 512, 192);
+  g.fillStyle = '#1b1f3a'; g.fillRect(10, 10, 492, 172);
+  g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.fillStyle = '#8fe6ff'; g.font = '900 62px system-ui, sans-serif'; g.fillText('DONMUŞ GÖL', 256, 62);
+  g.fillStyle = '#ffd23f'; g.font = '900 54px system-ui, sans-serif';
+  g.fillText(side < 0 ? '◀ KESTİRME' : 'KESTİRME ▶', 256, 136);
+  const texture = new THREE.CanvasTexture(cv); texture.colorSpace = THREE.SRGBColorSpace; texture.anisotropy = 4;
+  const i = (lake.from - 6 + n) % n, o = -side * (track.wallDist + 1.4), heading = Math.atan2(track.tx[i], track.tz[i]);
+  const sign = new THREE.Group();
+  sign.position.set(track.px[i] + track.nx[i] * o, 0, track.pz[i] + track.nz[i] * o);
+  sign.rotation.y = heading + Math.PI;
+  const face = new THREE.Mesh(new THREE.PlaneGeometry(7.2, 2.7), new THREE.MeshBasicMaterial({ map: texture }));
+  face.position.set(0, 3.9, 0.16);
+  const posts = [[0, 3.9, 7.5, 2.95], [-2.6, 1.3, 0.35, 2.6], [2.6, 1.3, 0.35, 2.6]].map(([x, y, w, h]) => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.28), toon(0x2b3050)); m.position.set(x, y, 0); return m;
+  });
+  sign.add(bake(posts, 0.07), face);
+  level.add(sign);
+}
+
+// kaygan buz: yolu kaplayan parlak katman, girişte iki yanda buz sütunları
+export function buildIce(level, track) {
+  if (!track.ice?.length) return;
+  const texture = iceTexture('#8fdcfa', 'rgba(40,130,190,.55)');
+  const surface = toon(0xffffff, { map: texture, emissive: 0x0d3a52, side: THREE.DoubleSide });
+  const rim = new THREE.MeshBasicMaterial({ color: 0xf4fdff, side: THREE.DoubleSide });
+  const half = track.roadHalf - 0.9, n = track.n;
+  for (const zone of track.ice) {
+    const pos = [], uv = [], edge = [];
+    // uçlar tırtıklı biter
+    const point = (i, o) => {
+      const along = i <= zone.from ? Math.sin(o * 2.3) * 1.3 : i >= zone.to ? -Math.sin(o * 1.9) * 1.3 : 0;
+      const k = ((i % n) + n) % n;
+      return [track.px[k] + track.nx[k] * o + track.tx[k] * along, track.pz[k] + track.nz[k] * o + track.tz[k] * along];
+    };
+    const quad = (list, a, b, c, d, y) => { for (const v of [a, b, c, b, d, c]) list.push(v[0], y, v[1]); };
+    const COLS = 8;
+    for (let i = zone.from; i < zone.to; i++) {
+      for (let col = 0; col < COLS; col++) {
+        const o1 = -half + col * half * 2 / COLS, o2 = o1 + half * 2 / COLS;
+        quad(pos, point(i, o1), point(i, o2), point(i + 1, o1), point(i + 1, o2), 0.065);
+        const u1 = o1 / 16, u2 = o2 / 16, v1 = i / 16, v2 = (i + 1) / 16;
+        uv.push(u1, v1, u2, v1, u1, v2, u2, v1, u2, v2, u1, v2);
+      }
+      for (const s of [1, -1]) quad(edge, point(i, s * half), point(i, s * (half - 0.35)), point(i + 1, s * half), point(i + 1, s * (half - 0.35)), 0.07);
+    }
+    const shape = (list, coords) => {
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute('position', new THREE.Float32BufferAttribute(list, 3));
+      if (coords) geometry.setAttribute('uv', new THREE.Float32BufferAttribute(coords, 2));
+      geometry.computeVertexNormals();
+      return geometry;
+    };
+    const sheet = new THREE.Mesh(shape(pos, uv), surface); sheet.receiveShadow = true;
+    level.add(sheet, new THREE.Mesh(shape(edge), rim));
+    // giriş sütunları: buz uzaktan fark edilsin
+    for (const side of [1, -1]) {
+      const o = side * (track.wallDist + 1.6);
+      const spikes = [[0, 5.5, 0.9, 0x6fd8ff], [1.1, 3.2, 0.6, 0xbff0ff], [-0.9, 2.6, 0.55, 0x9be4ff]].map(([dx, h, r, color]) => {
+        const m = new THREE.Mesh(new THREE.ConeGeometry(r, h, 6), toon(color, { emissive: 0x124a66 }));
+        m.position.set(dx, h / 2, 0); m.rotation.z = -dx * 0.12; return m;
+      });
+      const cluster = bake(spikes, 0.09);
+      cluster.position.set(track.px[zone.from] + track.nx[zone.from] * o, 0, track.pz[zone.from] + track.nz[zone.from] * o);
+      cluster.rotation.y = Math.atan2(track.tx[zone.from], track.tz[zone.from]);
+      level.add(cluster);
+    }
+  }
 }
 
 // zıplama parkuru ve kenarsız köprü: yolun yerinde nehir, üstünde şekerler ya da çikolata köprü

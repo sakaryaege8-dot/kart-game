@@ -1,10 +1,11 @@
 import * as THREE from 'three';
-import { F, TAU, MECH, JUMP, sectionAt, clamp, lerp, angDiff } from '/shared/sim.js';
+import { F, TAU, MECH, JUMP, sectionAt, edgeAt, inLake, clamp, lerp, angDiff } from '/shared/sim.js';
 import { isStalled } from './audio.js';
 import { createItemsView } from './items-view.js';
 import { toon, createSky } from './toon.js';
 import { THEMES } from './themes.js';
-import { buildTraps, buildSections, buildGumballs } from './traps.js';
+import { buildTraps, buildSections, buildGumballs, buildIce, buildLake, buildSnowballs } from './traps.js';
+import { createSnowfall } from './ice.js';
 import { createScenery } from './scenery.js';
 import { buildKart } from './vehicles.js';
 import { createEffects } from './effects.js';
@@ -22,7 +23,8 @@ scene.add(sky);
 
 const camera = new THREE.PerspectiveCamera(70, 1, 0.1, 1000);
 
-scene.add(new THREE.HemisphereLight(0xeaf6ff, 0x7fb85c, 1.5));
+const skyLight = new THREE.HemisphereLight(0xeaf6ff, 0x7fb85c, 1.5);
+scene.add(skyLight);
 const sun = new THREE.DirectionalLight(0xfff1d6, 2.0);
 sun.castShadow = true;
 sun.shadow.mapSize.set(2048, 2048);
@@ -50,10 +52,11 @@ function paintTheme(theme) {
   grassTexture.needsUpdate = true;
   sky.userData.paint(theme.sky);
   scene.fog.color.set(theme.sky.low);
+  skyLight.groundColor.set(theme.bounce || 0x7fb85c);  // yerden yansıyan ışık
 }
 
 // haritaya bağlı her şey (pist, duvarlar, çevre) bu grupta; harita değişince yeniden kurulur
-let track, RH, level, scenery, padTexture, rollGumballs;
+let track, RH, level, scenery, padTexture, rollGumballs, rollSnowballs, snowfall, dustColor;
 
 // pist bantları (merkez çizgisinden ofsetli şeritler)
 function bandMesh(o1, o2, y, colorAt) {
@@ -147,7 +150,7 @@ function wallMesh(side) {
   const p = new THREE.Vector3(), sc = new THREE.Vector3(), c = new THREE.Color();
   for (let i = 0; i < n; i++) {
     const j = (i + 1) % n;
-    const oi = side * (track.edge[i] + 0.3), oj = side * (track.edge[j] + 0.3);
+    const oi = side * (edgeAt(track, i, side) + 0.3), oj = side * (edgeAt(track, j, side) + 0.3);
     const ax = px[i] + nx[i] * oi, az = pz[i] + nz[i] * oi;
     const bx = px[j] + nx[j] * oj, bz = pz[j] + nz[j] * oj;
     const gone = sectionAt(track, i) ? 0 : 1;      // bölümlerde duvar yok
@@ -168,6 +171,11 @@ wallMesh(-1);
 // ağaçlar, tribünler, start kapısı, tepeler ve süsler
 scenery = createScenery(level, track, theme);
 buildTraps(level, track);
+buildIce(level, track);
+buildLake(level, track);
+rollSnowballs = buildSnowballs(level, track);
+dustColor = theme.dust;
+snowfall = theme.snowfall ? createSnowfall(level) : null;
 buildSections(level, track);
 rollGumballs = buildGumballs(level, track);
 }
@@ -315,14 +323,16 @@ function emitDriving(v, kart, x, z, dt, drifting, boosting) {
   const spec = v.spec, yaw = v.root.rotation.y, sin = Math.sin(yaw), cos = Math.cos(yaw), s = v.scale;
   if (kart.jumpTime > 0 || kart.fallTimer > 0) { v.trail = []; if (!boosting) return; }
   const speed = Math.abs(kart.speed);
-  const skidding = drifting || (kart.stunTimer > 0 && speed > 4);
-  const offroad = speed > 6 && Math.abs(track.query(x, z).d) > RH;
+  const sliding = kart.icy && Math.abs(kart.slip) > 0.16 && speed > 8;   // buzda kar püskürtür, iz bırakmaz
+  const skidding = drifting || sliding || (kart.stunTimer > 0 && speed > 4);
+  const offroad = speed > 6 && !kart.icy && Math.abs(track.query(x, z).d) > RH;
   const tires = spec.tracks.map(([lx, lz]) => ({ x: x + (cos * lx + sin * lz) * s, z: z + (cos * lz - sin * lx) * s }));
 
   tires.forEach((tire, i) => {
     const last = v.trail[i];
     const far = last ? Math.hypot(tire.x - last.x, tire.z - last.z) : 0;
-    if (!skidding || offroad || far > 4) v.trail[i] = skidding && !offroad ? tire : null;
+    const marking = skidding && !offroad && !kart.icy;
+    if (!marking || far > 4) v.trail[i] = marking ? tire : null;
     else if (!last) v.trail[i] = tire;
     else if (far > 0.35) { effects.mark(last.x, last.z, tire.x, tire.z, spec.tireWidth * s); v.trail[i] = tire; }
   });
@@ -330,7 +340,7 @@ function emitDriving(v, kart, x, z, dt, drifting, boosting) {
   v.tireAcc = skidding || offroad ? v.tireAcc + dt * 34 : 0;
   while (v.tireAcc >= 1) {
     v.tireAcc -= 1;
-    for (const tire of tires) (offroad ? effects.dust : effects.tireSmoke)(tire.x, tire.z, s, sin * kart.speed * 0.35, cos * kart.speed * 0.35);
+    for (const tire of tires) (offroad ? effects.dust : effects.tireSmoke)(tire.x, tire.z, s, sin * kart.speed * 0.35, cos * kart.speed * 0.35, dustColor);
   }
   v.sparkAcc = drifting ? v.sparkAcc + dt * 40 : 0;
   while (v.sparkAcc >= 1) {
@@ -369,10 +379,13 @@ function render({ cars, me, alpha, dt, steer, maxSpeed, offset, items }) {
   sky.position.set(camera.position.x, 0, camera.position.z);
   scenery.update(dt);
   // sakızlar çarpışmayla aynı saati kullanır (kendi arabanın tahmin edilen saati, kareler arası yumuşatılmış)
-  if (me) rollGumballs(me.kart.startClock - (1 - alpha) / 60);
+  if (me) {
+    const clock = me.kart.startClock - (1 - alpha) / 60;
+    rollGumballs(clock); rollSnowballs(clock);
+  }
   padTexture.offset.y = (padTexture.offset.y - dt * 2.5) % 1;
   itemsView.update(items, cars, views, dt);
-  if (!mine) { effects.update(dt, 0); renderer.render(scene, camera); return; }
+  if (!mine) { snowfall?.(dt, camera); effects.update(dt, 0); renderer.render(scene, camera); return; }
 
   const kart = me.kart, { x, z, heading } = mine.pos, prev = mine.v.prev;
   const lift = Math.max(0, mine.pos.y);            // kamera zıplamayı yumuşakça izler, düşerken aşağı inmez
@@ -396,6 +409,7 @@ function render({ cars, me, alpha, dt, steer, maxSpeed, offset, items }) {
   if (Math.abs(camera.fov - fov) > 0.05) { camera.fov = lerp(camera.fov, fov, 1 - Math.exp(-6 * dt)); camera.updateProjectionMatrix(); }
 
   effects.update(dt, clamp(kart.boostExtra / 0.3, 0, 1));
+  snowfall?.(dt, camera);
 
   // gölge ışığı arabayı takip eder
   sun.position.set(x + 30, 50, z + 20);
@@ -424,7 +438,11 @@ return {
     const v = views.get(carId);
     if (!v) return;
     const { x, z } = v.root.position, q = track.query(x, z);
-    effects.splash(x, z, sectionAt(track, q.idx)?.type === 'bridge' ? 0xff6f9f : 0x7a431f);
+    effects.splash(x, z, inLake(track, q.idx, q.d) ? 0x8fdcff : sectionAt(track, q.idx)?.type === 'bridge' ? 0xff6f9f : 0x7a431f);
+  },
+  snowBurst(carId) {
+    const v = views.get(carId);
+    if (v) effects.splash(v.root.position.x, v.root.position.z, 0xf4f9ff);
   },
   smokeBurst(carId, count) { const v = views.get(carId); if (v) spawnSmoke(v, count, true); },
   shake(amount) { cam.shake = Math.max(cam.shake, amount); },

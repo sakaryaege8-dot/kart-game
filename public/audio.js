@@ -146,6 +146,8 @@ export function createAudio() {
       if (ev.type === 'bounce') { tone(260, 0.3, { type: 'sine', vol: 0.3, to: 780 }); tone(520, 0.18, { type: 'triangle', vol: 0.1, to: 1200 }); }
       if (ev.type === 'fall') { tone(620, 0.55, { type: 'sine', vol: 0.22, to: 70 }); burst(0.6, 1400, { vol: 0.4, to: 120 }); }
       if (ev.type === 'gumball') { tone(190, 0.35, { type: 'sine', vol: 0.4, to: 520 }); burst(0.18, 900, { vol: 0.3, to: 200 }); }
+      if (ev.type === 'ice') { tone(1500, 0.3, { type: 'triangle', vol: 0.12, to: 2300 }); burst(0.45, 5000, { vol: 0.16, to: 1800, type: 'bandpass', q: 4 }); }
+      if (ev.type === 'snow') { burst(0.45, 1800, { vol: 0.45, to: 150 }); tone(130, 0.3, { type: 'sine', vol: 0.3, to: 55 }); }
       if (ev.type === 'respawn') tone(440, 0.3, { type: 'triangle', vol: 0.18, to: 880 });
       if (ev.type === 'pad') { burst(0.35, 500, { vol: 0.28, to: 3200, type: 'bandpass', q: 2.5 }); tone(330, 0.3, { type: 'sawtooth', vol: 0.1, to: 990 }); }
       if (ev.type === 'draft') burst(0.7, 900, { vol: 0.3, to: 2400, type: 'bandpass', q: 0.8 });

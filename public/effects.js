@@ -141,9 +141,9 @@ export function createEffects(scene, camera) {
       puffs.spawn({ x: x + rand(-0.2, 0.2), y: 0.3, z: z + rand(-0.2, 0.2), vx: ivx + rand(-0.9, 0.9), vy: rand(0.5, 1.4), vz: ivz + rand(-0.9, 0.9),
         life: rand(0.25, 0.45), from: 0.22 * scale, to: 0.7 * scale, color: 0xf2f5ff });
     },
-    dust(x, z, scale, ivx, ivz) {
+    dust(x, z, scale, ivx, ivz, color = 0xf0bd68) {
       puffs.spawn({ x: x + rand(-0.3, 0.3), y: 0.25, z: z + rand(-0.3, 0.3), vx: ivx + rand(-1, 1), vy: rand(0.8, 1.8), vz: ivz + rand(-1, 1),
-        life: rand(0.4, 0.7), from: 0.2 * scale, to: 0.85 * scale, color: 0xf0bd68 });
+        life: rand(0.4, 0.7), from: 0.2 * scale, to: 0.85 * scale, color });
     },
     // vx, vz: aracın gerisine doğru
     spark(x, z, vx, vz, color) {

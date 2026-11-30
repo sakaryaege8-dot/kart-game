@@ -2,8 +2,10 @@
 // her şey duvarların dışında (ya da yolun yukarısında) durur.
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { edgeAt } from '/shared/sim.js';
 import { toon, bake, outlineMaterial } from './toon.js';
 import { plantCandy } from './candy.js';
+import { plantIce } from './ice.js';
 
 const TAU = Math.PI * 2;
 const DARK = 0x2b3050, WHITE = 0xffffff, RED = 0xff4d5e, YELLOW = 0xffd23f, BLUE = 0x2f8cff, WOOD = 0xa8693a;
@@ -41,7 +43,11 @@ export function createScenery(scene, track, theme) {
     scene.add(body, shell);
   }
 
-  const clearance = (x, z) => Math.abs(track.query(x, z).d) - WD; // duvara uzaklık (eksi: pistin içinde)
+  // duvara uzaklık (eksi: pistin içinde); göl tarafında duvar daha geridedir
+  const clearance = (x, z) => {
+    const q = track.query(x, z);
+    return Math.abs(q.d) - Math.max(WD, edgeAt(track, q.idx, q.d));
+  };
   const taken = [];                                              // süslerin kapladığı daireler
   const free = (x, z, radius) => taken.every(t => Math.hypot(t.x - x, t.z - z) > t.r + radius);
   // pist noktasına göre konum: offset yana, along ileri
@@ -92,6 +98,11 @@ export function createScenery(scene, track, theme) {
     gate.position.set(track.px[i], 0, track.pz[i]); gate.rotation.y = headingAt(i);
     scene.add(gate);
     for (const s of [1, -1]) taken.push({ ...beside(i, s * half), r: 3 });
+  }
+
+  // göl tabelasının önü boş kalsın
+  if (track.lake) {
+    for (const back of [6, 14, 22]) taken.push({ ...beside((track.lake.from - back + n) % n, -track.lake.side * (WD + 1.4)), r: 5 });
   }
 
   /* ---- tribünler (start düzlüğünde, sığan yerlere) ---- */
@@ -247,6 +258,8 @@ export function createScenery(scene, track, theme) {
     const tall = () => ({ tall: 0.85 + rnd() * 0.4 });
     if (candy) {
       plantCandy({ part, cylinder, scatter, places, tall });
+    } else if (track.theme === 'ice') {
+      plantIce({ part, cylinder, scatter, places, tall });
     } else {
     for (const leaf of [0x2fae55, 0x7fd038]) {
       scatter([cylinder(0.4, 0.55, 2.8, 0, 1.4, 0, WOOD, 8),
