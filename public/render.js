@@ -369,7 +369,7 @@ function emitDriving(v, kart, x, z, dt, drifting, boosting) {
 
 
 // me: takip edilen araba; offset yalnızca o araba için
-function render({ cars, me, alpha, dt, steer, maxSpeed, offset, items }) {
+function render({ cars, me, alpha, dt, steer, maxSpeed, offset, items, lookBack = false }) {
   let mine = null;
   for (const car of cars) {
     const v = views.get(car.id);
@@ -406,12 +406,17 @@ function render({ cars, me, alpha, dt, steer, maxSpeed, offset, items }) {
   cam.yaw += angDiff(targetYaw, cam.yaw) * (1 - Math.exp(-5 * dt));
   const speedN = clamp(Math.abs(kart.speed) / maxSpeed, 0, 1.6);
   const dist = mine.v.spec.camDist + speedN * 1.2, height = mine.v.spec.camHeight;
-  tmpV.set(x - Math.sin(cam.yaw) * dist, height + lift * 0.6, z - Math.cos(cam.yaw) * dist);
-  if (!cam.inited) { camera.position.copy(tmpV); cam.inited = true; }
+  // geriye bakış: tuş basılıyken kamera aracın önüne geçip arkayı gösterir; geçiş anında kaymadan atlar
+  const viewYaw = cam.yaw + (lookBack ? Math.PI : 0);
+  const reach = lookBack ? dist * 1.1 : dist, rise = lookBack ? height * 1.75 : height;   // arkayı aracın üstünden görsün
+  tmpV.set(x - Math.sin(viewYaw) * reach, rise + lift * 0.6, z - Math.cos(viewYaw) * reach);
+  // öne alınan kamera gecikmeli izlerse araca yapışır; geriye bakarken doğrudan yerine konur
+  if (!cam.inited || lookBack || cam.back !== lookBack) { camera.position.copy(tmpV); cam.inited = true; cam.back = lookBack; }
   camera.position.lerp(tmpV, 1 - Math.exp(-12 * dt));
   cam.shake = Math.max(0, cam.shake - dt * 2);
   if (cam.shake > 0) camera.position.add(tmpV.set((Math.random() - 0.5) * cam.shake, (Math.random() - 0.5) * cam.shake, 0));
-  lookV.set(x + Math.sin(cam.yaw) * 4, mine.v.spec.lookY + lift * 0.7, z + Math.cos(cam.yaw) * 4);
+  const ahead = lookBack ? 11 : 4;                 // geriye bakarken kendi aracın ekranın altında kalır
+  lookV.set(x + Math.sin(viewYaw) * ahead, mine.v.spec.lookY + lift * 0.7, z + Math.cos(viewYaw) * ahead);
   camera.lookAt(lookV);
   const fov = 68 + speedN * 6 + kart.boostExtra * 18;
   if (Math.abs(camera.fov - fov) > 0.05) { camera.fov = lerp(camera.fov, fov, 1 - Math.exp(-6 * dt)); camera.updateProjectionMatrix(); }

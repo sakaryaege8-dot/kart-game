@@ -100,7 +100,7 @@ function useSession(next) {
 /* ===================== klavye ===================== */
 const keys = new Set();
 const GAME_CODES = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
-  'Space', 'ShiftLeft', 'ShiftRight', 'KeyE', 'KeyR', 'KeyH', 'KeyM', 'Escape']);
+  'Space', 'ShiftLeft', 'ShiftRight', 'KeyQ', 'KeyE', 'KeyR', 'KeyH', 'KeyM', 'Escape']);
 
 addEventListener('keydown', e => {
   if (e.target instanceof HTMLInputElement && e.target.type === 'text') {
@@ -691,6 +691,7 @@ function frame(now) {
     cars: session.world.cars, me: session.me, alpha: session.alpha, dt,
     items: session.world.items,
     steer: input.steer, maxSpeed: vehicleCfg(session.cfg, session.me.kart.vehicle).maxSpeed, offset: session.offset,
+    lookBack: screen === 'game' && keys.has('KeyQ'),     // yalnızca kamera: sunucuya gitmez
   });
   updateHud(dt);
   audio.update(session.world.cars, session.me, input, screen === 'game' && session.running);
