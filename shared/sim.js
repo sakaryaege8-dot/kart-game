@@ -122,6 +122,27 @@ const ICE_CORNERS = [
 const ICE_PADS = [{ at: 0.07 }, { at: 0.40 }, { at: 0.895 }, { at: 0.935 }];
 const ICE_BOXES = [0.11, 0.186, 0.508, 0.765];
 
+// Yanardağ: üst düzlük (köşe 5–6) lav nehrine yer bırakır
+const VOLCANO_CORNERS = [
+  [-150, -115, 35],                    // 0: start düzlüğüne giriş
+  [ 150, -115, 40],                    // 1: uzun alt düzlük sonu
+  [ 150,  -20, 35],                    // 2-4: sağdaki zikzak
+  [  70,   20, 35],
+  [ 150,   70, 30],
+  [ 150,  122, 30],                    // 5-6: uzun üst düzlük
+  [ -15,  122, 35],
+  [ -15,   30, 28],                    // 7-8: iç "U"
+  [ -80,   30, 28],
+  [ -80,  122, 28],
+  [-155,  122, 32],
+  [-155,   25, 30],                    // 11-12: starta dönüş kıvrımı
+  [-100,  -35, 30],
+];
+const VOLCANO_PADS = [{ at: 0.05 }, { at: 0.285 }, { at: 0.70, risky: true }, { at: 0.92 }];
+const VOLCANO_BOXES = [0.175, 0.38, 0.645, 0.755];
+// bir noktada yan yana ağızlar: sırayla fışkırırlar
+const vents = (at, list) => list.map(([lane, phase]) => ({ at, lane, phase }));
+
 // Haritalar: sunucu ve istemci aynı listeden aynı pisti kurar.
 // pads: hız pedleri (MECH.pad.spots biçiminde), boxRows: eşya kutusu sıraları, record: rekor anahtarı
 const MAPS = {
@@ -160,6 +181,26 @@ const MAPS = {
       ],
       route: [[0.30, 0], [0.325, 22.7], [0.36, 24.6], [0.388, 29], [0.418, 23.4], [0.455, 20.8], [0.485, 10], [0.50, 0]],
     },
+  },
+  volcano: {
+    name: 'Yanardağ', corners: VOLCANO_CORNERS, start: [-70, -115], record: 'volcano1',
+    pads: VOLCANO_PADS, boxRows: VOLCANO_BOXES, theme: 'volcano',
+    // lav ağızları: lane = merkezden yana kayma, phase = döngünün neresinden başladığı (0–1)
+    geysers: [
+      ...vents(0.125, [[-5.5, 0], [0, 0.34], [5.5, 0.67]]),
+      ...vents(0.215, [[-4.5, 0.15], [4.5, 0.65]]),
+      ...vents(0.545, [[-4, 0.5], [4, 0]]),
+      ...vents(0.795, [[-5.5, 0.67], [0, 0], [5.5, 0.34]]),
+      ...vents(0.862, [[0, 0.2]]),
+    ],
+    // düşen kayalar: her döngüde lanes listesindeki sıradaki şeride düşer
+    rocks: [
+      { at: 0.315, lanes: [-4.5, 3, 0, 5, -2], phase: 0 }, { at: 0.35, lanes: [4, -3, 5, 0, -5], phase: 0.5 },
+      { at: 0.6, lanes: [0, 5, -4.5, 3, -1.5], phase: 0.25 }, { at: 0.672, lanes: [-5, 1.5, 4.5, -2, 0], phase: 0.75 },
+      { at: 0.89, lanes: [3.5, -4, 0, -5.5, 5], phase: 0.4 },
+    ],
+    // lav nehri: ramp'tan hızlıysan uçarsın, bridge güvenli ama dar; lane merkezden yana kayma, half yarı genişlik
+    rivers: [{ from: 0.455, to: 0.471, ramp: { lane: 3.5, half: 3.5 }, bridge: { lane: -6, half: 2.5 } }],
   },
 };
 const DEFAULT_MAP = 'meadow';
@@ -299,6 +340,13 @@ const TRAPS = {
   // düz giderken de buzun izleri burnu sağa sola çeker (sway: rad/sn, swayStep: pist noktası başına dalga)
   // kartopu: indikçe büyür; drop: turun başında gökten indiği pay (bu sırada ve dağılırken çarpmaz)
   snowball: { speed: 13, small: 1.2, big: 2.5, weave: 1.5, drop: 0.09, end: 0.97, push: 14, stun: 0.6, immune: 1.5 },
+  // lav ağzı: bir döngü period sn; sonunda warn sn uyarı (kızarma) + blast sn fışkırma. Yakalanan havaya fırlar.
+  geyser: { radius: 2.7, period: 3.6, warn: 1.2, blast: 0.8, speedKeep: 0.35, stun: 0.8, immune: 1.6, pop: 0.75, height: 3.5 },
+  // lav nehri: rampaya minSpeed altında giren karşıya yetişemez; düşen respawnBack geriden (hızlanabileceği yerden) başlar
+  river: { minSpeed: 21, rampLength: 7, rampHeight: 1.2, respawnBack: 46 },
+  // düşen kaya: warn sn boyunca gölgesi büyür (son drop sn'de kaya görünerek iner), stay sn yolda engel olarak kalır.
+  // İlk impact sn'de altında kalan savrulur; sonrasında kayaya çarpan seker, son crumble sn'de dağılır.
+  rock: { radius: 2.1, period: 4.6, warn: 1.7, stay: 1.5, drop: 0.8, height: 16, impact: 0.2, crumble: 0.3, push: 12, stun: 0.8, immune: 1.5 },
   ice: { grip: 1.0, brake: 0.3, accel: 0.6, drag: 0.2, response: 3.2, turn: 1.15, sway: 0.5, swayStep: 0.11 },
 };
 const createIce = (track, spots = []) => spots.map(({ from, to }) => ({ from: Math.round(track.n * from), to: Math.round(track.n * to) }));
@@ -383,6 +431,56 @@ function hitSnowballs(s, track, events) {
     if (p.live) smash(s, p, -p.tx * G.speed, -p.tz * G.speed, G, 'snow', events);
   }
 }
+const createGeysers = (track, spots = []) => spots.map(({ at, lane, phase }) => {
+  const i = Math.round(track.n * at);
+  return { i, lane, phase, x: track.px[i] + track.nx[i] * lane, z: track.pz[i] + track.nz[i] * lane, radius: TRAPS.geyser.radius };
+});
+// ağzın yarış saatine göre hali: 'calm' | 'warn' | 'blast'; k: o halin ne kadarı geçti (0–1)
+function geyserAt(vent, time) {
+  const G = TRAPS.geyser, t = (((time / G.period + vent.phase) % 1) + 1) % 1 * G.period;
+  const calm = G.period - G.warn - G.blast;
+  if (t < calm) return { state: 'calm', k: t / calm };
+  if (t < calm + G.warn) return { state: 'warn', k: (t - calm) / G.warn };
+  return { state: 'blast', k: (t - calm - G.warn) / G.blast };
+}
+function hitGeysers(s, track, events) {
+  const G = TRAPS.geyser;
+  if (s.immuneTimer > 0) return;
+  for (const vent of track.geysers || []) {
+    if (Math.hypot(s.x - vent.x, s.z - vent.z) >= vent.radius + vehicleOf(s.vehicle).wallRadius * 0.5) continue;
+    if (geyserAt(vent, s.startClock - goTime()).state !== 'blast') continue;
+    // hızının çoğunu kaybeder, havaya fırlayıp döner; ağır araç daha az yavaşlar
+    s.speed *= Math.min(0.7, G.speedKeep * Math.sqrt(vehicleOf(s.vehicle).weight));
+    Object.assign(s, { popTimer: G.pop, stunTimer: G.stun, immuneTimer: G.stun + G.immune, drifting: false, bigActive: false, miniTimer: 0 });
+    events.push({ type: 'lava' });
+    return;
+  }
+}
+const createRocks = (track, spots = []) => spots.map(({ at, lanes, phase }) => ({ i: Math.round(track.n * at), lanes, phase }));
+// kayanın yarış saatine göre hali: 'calm' | 'warn' | 'down'; t: o halde geçen süre, lane: bu döngüde düşeceği şerit
+function rockAt(track, spot, time) {
+  const R = TRAPS.rock, u = time / R.period + spot.phase, cycle = Math.floor(u), now = (u - cycle) * R.period;
+  const lane = spot.lanes[((cycle % spot.lanes.length) + spot.lanes.length) % spot.lanes.length];
+  const x = track.px[spot.i] + track.nx[spot.i] * lane, z = track.pz[spot.i] + track.nz[spot.i] * lane;
+  const calm = R.period - R.warn - R.stay;
+  if (now < calm) return { state: 'calm', t: now, lane, x, z, y: R.height };
+  if (now < calm + R.warn) {
+    const t = now - calm, left = (R.warn - t) / R.drop;             // 1'den küçükse kaya iniyor
+    return { state: 'warn', t, lane, x, z, y: left < 1 ? R.height * (1 - (1 - left) ** 2) : R.height };
+  }
+  return { state: 'down', t: now - calm - R.warn, lane, x, z, y: 0 };
+}
+function hitRocks(s, track, events) {
+  const R = TRAPS.rock;
+  for (const spot of track.rocks || []) {
+    const p = rockAt(track, spot, s.startClock - goTime());
+    if (p.state !== 'down' || p.t > R.stay - R.crumble) continue;
+    const dx = p.x - s.x, dz = p.z - s.z, d = Math.hypot(dx, dz), min = R.radius + vehicleOf(s.vehicle).wallRadius;
+    if (d >= min) continue;
+    if (p.t < R.impact && s.immuneTimer <= 0) smash(s, { ...p, radius: R.radius, tx: track.tx[spot.i], tz: track.tz[spot.i] }, 0, 0, R, 'rock', events);
+    else if (d > 1e-4) bounceOff(s, dx / d, dz / d, min - d, events);
+  }
+}
 function createCanes(track, spots = []) {
   return spots.map(({ at, side }) => {
     const i = Math.round(track.n * at);
@@ -426,6 +524,9 @@ function createSections(track, map) {
   for (const b of map.bridges || []) {
     list.push({ type: 'bridge', from: Math.round(n * b.from), to: Math.round(n * b.to), halfWidth: b.halfWidth, edge: b.halfWidth + 1 });
   }
+  for (const r of map.rivers || []) {
+    list.push({ type: 'river', from: Math.round(n * r.from), to: Math.round(n * r.to), ramp: r.ramp, bridge: r.bridge, edge: track.roadHalf + 1 });
+  }
   return list;
 }
 // pist boyunca duvar uzaklığı: bölümlerin ağzında huni gibi daralır
@@ -444,6 +545,14 @@ const edgeAt = (track, i, side = 0) => (track.edge ? track.edge[i] : track.wallD
   + (track.lake && side && Math.sign(side) === track.lake.side ? track.lake.extra[i] : 0);
 // pist noktası bir bölümün (yolun olmadığı ya da kenarsız olduğu yer) içinde mi
 const sectionAt = (track, i) => (track.sections || []).find(s => i >= s.from && i < s.to);
+// yerdeki rampanın o noktadaki yüksekliği (nehrin hemen öncesi)
+function rampHeight(track, i, d) {
+  const R = TRAPS.river;
+  for (const s of track.sections || []) {
+    if (s.type === 'river' && i >= s.from - R.rampLength && i < s.from && Math.abs(d - s.ramp.lane) <= s.ramp.half) return R.rampHeight * (i - s.from + R.rampLength) / R.rampLength;
+  }
+  return 0;
+}
 const airborne = k => k.jumpTime > 0 || k.fallTimer > 0;
 
 /* =====================================================================
@@ -489,7 +598,7 @@ function resetKart(s, track, slot) {
     speed: 0, slip: 0, trackIdx: i, offroad: false,
     drifting: false, driftDir: 0, driftTime: 0, driftHitWall: false, driftLatch: false,
     miniTimer: 0, bar: 0, bigActive: false, boostExtra: 0, filling: false,
-    draft: 0, draftTimer: 0, padTimer: 0, sticky: false, icy: false, yaw: 0,
+    draft: 0, draftTimer: 0, padTimer: 0, sticky: false, icy: false, yaw: 0, popTimer: 0, lift: 0,
     y: 0, jumpTime: 0, fallTimer: 0, fallSection: 0,
     prevTurbo: false,
     // start: startResult = 'none' | 'armed' | 'cancelled' | 'normal' | 'blown'
@@ -525,15 +634,24 @@ function launch(s, track, section, align, events) {
   const speed = clamp(((next ? next.i : section.to + 4) - s.trackIdx) / JUMP.time, JUMP.minSpeed, JUMP.maxSpeed);
   const road = Math.atan2(track.tx[s.trackIdx], track.tz[s.trackIdx]);
   s.heading += angDiff(road, s.heading) * align;
-  Object.assign(s, { moveDir: s.heading, speed, slip: 0, jumpTime: 1e-6, y: 0,
+  Object.assign(s, { moveDir: s.heading, speed, slip: 0, jumpTime: 1e-6, y: 0, lift: 0,
     drifting: false, bigActive: false, miniTimer: 0, filling: false, sticky: false });
   events.push({ type: 'bounce' });
 }
+// rampadan nehre sıçrama: yeterince hızlıysa karşıya yetişir, yavaşsa lavın ortasına düşer
+function leap(s, track, section, events) {
+  const R = TRAPS.river, enough = s.speed >= R.minSpeed;
+  const speed = enough ? Math.max(s.speed, (section.to + 6 - s.trackIdx) / JUMP.time) : Math.min(s.speed, (section.to - section.from) * 0.55 / JUMP.time);
+  s.heading += angDiff(Math.atan2(track.tx[s.trackIdx], track.tz[s.trackIdx]), s.heading) * JUMP.alignLaunch;
+  Object.assign(s, { moveDir: s.heading, speed, slip: 0, jumpTime: 1e-6, lift: R.rampHeight,
+    drifting: false, bigActive: false, miniTimer: 0, filling: false, sticky: false });
+  events.push({ type: 'ramp' });
+}
 // section yoksa göl deliğine düşülmüştür (fallSection -1)
 function startFall(s, track, section, events) {
-  Object.assign(s, { jumpTime: 0, y: 0, fallTimer: JUMP.fallTime, fallSection: section ? track.sections.indexOf(section) : -1,
+  Object.assign(s, { jumpTime: 0, y: 0, lift: 0, popTimer: 0, fallTimer: JUMP.fallTime, fallSection: section ? track.sections.indexOf(section) : -1,
     drifting: false, bigActive: false, miniTimer: 0, startBoostTimer: 0, padTimer: 0, draftTimer: 0, boostExtra: 0, filling: false, sticky: false });
-  events.push(section ? { type: 'fall' } : { type: 'fall', hole: true });
+  events.push(!section ? { type: 'fall', hole: true } : section.type === 'river' ? { type: 'fall', lava: true } : { type: 'fall' });
 }
 function advance(s, track, dt) {
   s.x += Math.sin(s.moveDir) * s.speed * dt;
@@ -551,10 +669,13 @@ function stepAir(s, inp, dt, track, cfg, steerMul, events) {
   s.moveDir = s.heading; s.slip = 0;
   advance(s, track, dt);
   const u = s.jumpTime / JUMP.time;
-  if (u < 1) { s.y = JUMP.height * 4 * u * (1 - u); return events; }
+  if (u < 1) { s.y = JUMP.height * 4 * u * (1 - u) + s.lift * (1 - u); return events; }
   s.y = 0; s.jumpTime = 0;
   const section = sectionAt(track, s.trackIdx);
-  if (!section || s.trackIdx >= section.to - 6) { s.speed = Math.min(s.speed, JUMP.speed); events.push({ type: 'land' }); }
+  if (s.lift > 0 && !section) {                    // nehri uçarak geçen kısa turbo kazanır
+    s.lift = 0; s.speed = Math.min(s.speed, cfg.maxSpeed); s.padTimer = MECH.pad.duration;
+    events.push({ type: 'leap' });
+  } else if (!section || (section.type !== 'river' && s.trackIdx >= section.to - 6)) { s.speed = Math.min(s.speed, JUMP.speed); events.push({ type: 'land' }); }
   else if (section.platforms?.some(p => Math.hypot(s.x - p.x, s.z - p.z) <= p.radius)) launch(s, track, section, JUMP.alignBounce, events);
   else startFall(s, track, section, events);
   return events;
@@ -568,8 +689,9 @@ function stepFall(s, dt, track, events) {
   s.y = -Math.min(5, 9 * t * t);
   if (s.fallTimer > 0) return events;
   // bölümün (ya da gölün) başında yeniden belirir
-  const start = s.fallSection < 0 ? track.lake.from : track.sections[s.fallSection].from;
-  const i = (start - JUMP.respawnBack + track.n) % track.n;
+  const from = s.fallSection < 0 ? null : track.sections[s.fallSection];
+  const back = from?.type === 'river' ? TRAPS.river.respawnBack : JUMP.respawnBack;
+  const i = ((from ? from.from : track.lake.from) - back + track.n) % track.n;
   const lane = clamp(q.d, -3, 3), heading = Math.atan2(track.tx[i], track.tz[i]);
   Object.assign(s, { x: track.px[i] + track.nx[i] * lane, z: track.pz[i] + track.nz[i] * lane, trackIdx: i,
     heading, moveDir: heading, speed: JUMP.respawnSpeed, slip: 0, y: 0, immuneTimer: JUMP.respawnImmune, stunTimer: 0, pullX: 0, pullZ: 0 });
@@ -760,6 +882,14 @@ function stepKart(s, inp, dt, track, baseCfg) {
 
   hitGumballs(s, track, events);
   hitSnowballs(s, track, events);
+  hitGeysers(s, track, events);
+  hitRocks(s, track, events);
+  // lavın fırlattığı araç kısa bir yay çizer
+  if (s.popTimer > 0) {
+    s.popTimer = Math.max(0, s.popTimer - dt);
+    const u = 1 - s.popTimer / TRAPS.geyser.pop;
+    s.y = TRAPS.geyser.height * 4 * u * (1 - u);
+  }
 
   // ---- bölümler: yolun bittiği yerde zıpla; boşluğa ya da köprünün dışına çıkan düşer ----
   const c = track.query(s.x, s.z, s.trackIdx);
@@ -770,6 +900,16 @@ function stepKart(s, inp, dt, track, baseCfg) {
       const ahead = Math.cos(angDiff(s.heading, Math.atan2(c.tx, c.tz)));
       if (c.idx < section.from + 8 && s.speed >= 0 && ahead > 0) launch(s, track, section, JUMP.alignLaunch, events);
       else startFall(s, track, section, events);
+    } else if (section.type === 'river') {
+      const { ramp, bridge } = section;
+      const forward = s.speed >= 0 && Math.cos(angDiff(s.heading, Math.atan2(c.tx, c.tz))) > 0;
+      const over = Math.abs(c.d - bridge.lane) - bridge.half;
+      if (forward && c.idx < section.from + 4 && Math.abs(c.d - ramp.lane) <= ramp.half) leap(s, track, section, events);
+      else if (over > 0) {
+        const sg = Math.sign(c.d - bridge.lane);
+        if (c.idx < section.from + 5 && over < 1.2) bounceOff(s, c.nx * sg, c.nz * sg, over, events);   // köprü ağzındaki taş
+        else startFall(s, track, section, events);
+      }
     } else if (Math.abs(c.d) > section.halfWidth) {
       // köprü ağzında kısa korkuluk: hafif geniş giren düşmez, içeri itilir
       const over = Math.abs(c.d) - section.halfWidth;
@@ -783,6 +923,7 @@ function stepKart(s, inp, dt, track, baseCfg) {
   if (inLake(track, c.idx, c.d) && holeAt(track, s.x, s.z)) { startFall(s, track, null, events); return events; }
 
   // ---- duvar ----
+  if (s.popTimer <= 0) s.y = rampHeight(track, c.idx, c.d);
   const limit = edgeAt(track, c.idx, c.d) - vehicleOf(s.vehicle).wallRadius;
   if (Math.abs(c.d) > limit) {
     const sg = Math.sign(c.d);
@@ -953,7 +1094,7 @@ function botInput(bot, kart, track, baseCfg, dt, others, portal) {
     return inp;
   }
   // kenarsız köprü: ortadan geç, drift ve turbo yok
-  const narrow = (track.sections || []).some(s => s.type === 'bridge' && i >= s.from - 34 && i < s.to + 2);
+  const narrow = (track.sections || []).some(s => (s.type === 'bridge' || s.type === 'river') && i >= s.from - 34 && i < s.to + 2);
 
   // sıkışma: önce geri çık, olmazsa pist ortasına al
   if (bot.reverseTime > 0) {
@@ -1031,7 +1172,49 @@ function botInput(bot, kart, track, baseCfg, dt, others, portal) {
     if (!there.live || Math.abs(lane - there.lane) > 5.5) continue;
     lane = clamp(there.lane + (there.lane > 0 || (there.lane === 0 && bot.lane < 0) ? -6.5 : 6.5), -7.5, 7.5);
   }
+  // düşen kaya: vardığı anda kayanın olacağı şeritten uzak dur
+  for (const spot of track.rocks || []) {
+    const gap = (spot.i - i + n + 4) % n - 4;
+    if (gap >= 48) continue;
+    const now = kart.startClock - goTime();
+    // zayıf botlar zamanlamayı yanlış tahmin eder
+    const eta = now + Math.max(0, gap) / Math.max(10, speed) + Math.sin(spot.i * 7.13 + bot.lane * 41.7 + Math.floor(now / 7)) * (1.02 - bot.skill) * 5;
+    const falls = [-0.35, 0, 0.35].map(d => rockAt(track, spot, eta + d)).find(p => p.state === 'down' || (p.state === 'warn' && p.t > TRAPS.rock.warn - 0.25));
+    if (falls && Math.abs(lane - falls.lane) < TRAPS.rock.radius + 2.2) {
+      const side = falls.lane > 0.5 ? -1 : falls.lane < -0.5 ? 1 : bot.lane < 0 ? -1 : 1;
+      lane = clamp(falls.lane + side * 5.5, -7, 7);
+    }
+    break;
+  }
+  // lav: vardığı anda fışkırmayacak bir şerit seç ve gereksiz yere değiştirme (kararsız kalan araç ortada yakalanır)
+  // ahead: ağıza kalan yol; geçtikten hemen sonra da şerit korunur
+  const ahead = v => (v.i - i + n + 6) % n - 6;
+  const next = (track.geysers || []).filter(v => ahead(v) < 52);
+  if (next.length) {
+    const now = kart.startClock - goTime(), pace = Math.max(10, speed);
+    // zayıf botlar zamanlamayı yanlış tahmin eder, ara sıra yakalanır
+    const error = Math.sin(next[0].i * 12.9898 + bot.lane * 78.233 + Math.floor(now / 9)) * (1.02 - bot.skill) * 4;
+    const safe = x => next.every(v => {
+      if (Math.abs(x - v.lane) > v.radius + 0.8) return true;
+      const eta = now + Math.max(0, ahead(v)) / pace + error;
+      return [-0.2, 0, 0.2].every(d => geyserAt(v, eta + d).state !== 'blast');
+    });
+    const kept = bot.vent?.i === next[0].i ? bot.vent.lane : null;
+    if (kept === null || (ahead(next[0]) > 14 && !safe(kept))) {
+      const choice = [-6.5, -5.5, -2.8, 0, 2.8, 5.5, 6.5].sort((a, b) => Math.abs(a - lane) - Math.abs(b - lane)).find(safe);
+      bot.vent = { i: next[0].i, lane: choice ?? lane };
+    }
+    lane = bot.vent.lane;
+  } else bot.vent = null;
   if (narrow) lane = bot.lane * 0.2;
+  // lav nehri: hızlı ve usta bot rampadan uçar, diğerleri dar köprüden geçer
+  const river = (track.sections || []).find(s => s.type === 'river' && i >= s.from - 48 && i < s.to + 2);
+  if (river) {
+    if (bot.river?.from !== river.from || i < river.from - 14) {
+      bot.river = { from: river.from, ramp: bot.skill >= 0.91 && bot.falls < 2 && speed > TRAPS.river.minSpeed + 2 };
+    }
+    lane = bot.river.ramp ? river.ramp.lane : river.bridge.lane;
+  }
   const t = (i + look) % n;
   // göl kestirmesi: usta botlar deliklerin arasından geçer
   const lake = track.lake;
@@ -1296,6 +1479,8 @@ function createMapTrack(id) {
   track.caramel = createCaramel(track, map.caramel);
   track.gumballs = createGumballs(track, map.gumballs);
   track.snowballs = createSnowballs(track, map.snowballs);
+  track.geysers = createGeysers(track, map.geysers);
+  track.rocks = createRocks(track, map.rocks);
   track.ice = createIce(track, map.ice);
   track.lake = createLake(track, map.lake);
   track.sections = createSections(track, map);
@@ -1310,7 +1495,7 @@ const decodeInput = b => ({ throttle: !!(b & 1), brake: !!(b & 2), steer: (b & 4
 
 export { ITEMS, ITEM, EFFECT } from './items.js';
 export {
-  MECH, createPads, TRAPS, inCaramel, inIce, inLake, holeAt, gumballAt, snowballAt, JUMP, sectionAt, edgeAt,
+  MECH, createPads, TRAPS, inCaramel, inIce, inLake, holeAt, gumballAt, snowballAt, geyserAt, rockAt, JUMP, sectionAt, edgeAt,
   VEHICLES, vehicleOf, cleanVehicle, vehicleCfg,
   encodeInput, decodeInput,
   TUNABLES, F, START, goTime, defaultTuning, TAU, clamp, lerp, angDiff,

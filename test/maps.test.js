@@ -5,7 +5,7 @@ import { io } from 'socket.io-client';
 import { startServer } from '../server/index.js';
 import { createOnlineSession } from '../public/net.js';
 import {
-  MAPS, DEFAULT_MAP, cleanMap, createMapTrack, createDefaultTrack, defaultTuning, createWorld, makeRoster, stepWorld, MECH, ITEM, NEUTRAL_INPUT, JUMP, angDiff, createBot, TRAPS, gumballAt, goTime, botInput, VEHICLES, inIce, inLake, holeAt, edgeAt, snowballAt, createKartState, stepKart,
+  MAPS, DEFAULT_MAP, cleanMap, createMapTrack, createDefaultTrack, defaultTuning, createWorld, makeRoster, stepWorld, MECH, ITEM, NEUTRAL_INPUT, JUMP, angDiff, createBot, TRAPS, gumballAt, goTime, botInput, VEHICLES, inIce, inLake, holeAt, edgeAt, snowballAt, geyserAt, rockAt, createKartState, stepKart,
 } from '../shared/sim.js';
 
 let passed = 0;
@@ -179,6 +179,130 @@ console.log('Kartopları');
     laps += world.cars.reduce((sum, c) => sum + c.race.lapTimes.length, 0);
   }
   console.log(`    botlar: ${laps} turda ${hits} kartopu çarpması`);
+  ok(hits < laps * 0.35, 'botlar çoğunlukla kaçıyor');
+}
+
+console.log('Lav ağızları');
+{
+  const track = createMapTrack('volcano'), n = track.n, G = TRAPS.geyser;
+  const marks = [...track.pads.map(p => p.i), ...track.boxRows.map(f => Math.round(n * f))];
+  ok(track.geysers.length === 11 && createMapTrack('ice').geysers.length === 0, 'Yanardağ’da 11 lav ağzı var, Buz’da yok');
+  ok(track.geysers.every(v => v.i > 60 && v.i < n - 60 && marks.every(i => Math.abs(i - v.i) > 30) && Math.abs(v.lane) + v.radius <= track.roadHalf),
+    'ağızlar yolun içinde; start, kutu ve pedle çakışmıyor');
+  const rows = [...new Set(track.geysers.map(v => v.i))].map(i => track.geysers.filter(v => v.i === i));
+  let open = true;
+  for (const row of rows) for (let t = 0; t < G.period * 2; t += 0.05) {
+    if (![-7.5, -3.5, 0, 3.5, 7.5].some(x => row.every(v => Math.abs(x - v.lane) > v.radius + 0.5 || geyserAt(v, t).state !== 'blast'))) open = false;
+  }
+  ok(open, 'her an her sırada geçilebilecek bir boşluk var');
+  const vent = track.geysers[0];
+  const when = state => { for (let t = 0; t < 20; t += 0.01) { const p = geyserAt(vent, t); if (p.state === state && p.k > 0.4) return t; } };
+  const touch = (t, shift = 0, vehicle = 'car') => {
+    const k = createKartState(track, undefined, vehicle), road = Math.atan2(track.tx[vent.i], track.tz[vent.i]);
+    Object.assign(k, { x: vent.x + track.nx[vent.i] * shift, z: vent.z + track.nz[vent.i] * shift, trackIdx: vent.i, heading: road, moveDir: road, speed: 20, startClock: goTime() + t - dt });
+    const events = stepKart(k, NEUTRAL_INPUT, dt, track, cfg);
+    return { k, hit: events.some(e => e.type === 'lava') };
+  };
+  ok(!touch(when('calm')).hit && !touch(when('warn')).hit, 'sakin ve uyarı halindeyken geçilebiliyor');
+  const caught = touch(when('blast'));
+  ok(caught.hit && caught.k.speed < 10, 'fışkırırken yakalanan yavaşlıyor');
+  let high = 0;
+  for (let t = 0; t < 60; t++) { stepKart(caught.k, NEUTRAL_INPUT, dt, track, cfg); high = Math.max(high, caught.k.y); }
+  ok(high > 2.5 && caught.k.y === 0 && caught.k.popTimer === 0, 'havaya fırlayıp yere iniyor');
+  ok(!touch(when('blast'), vent.lane > 0 ? -7 : 7).hit, 'uzağındaki araca dokunmuyor');
+  ok(touch(when('blast'), 0, 'truck').k.speed > touch(when('blast'), 0, 'moto').k.speed, 'kamyon motosikletten daha az yavaşlıyor');
+  let hits = 0, laps = 0;
+  for (let seed = 1; seed <= 6; seed++) {
+    const world = createWorld(track, makeRoster([], 8, seed), seed);
+    for (let t = 0; t < 60 * 400 && !world.cars.every(c => c.race.phase === 'finished'); t++) hits += stepWorld(world, {}, dt, track, cfg).filter(e => e.type === 'lava' && world.cars[e.car].race.phase === 'racing').length;   // bitirip duranlar sayılmaz
+    laps += world.cars.reduce((sum, c) => sum + c.race.lapTimes.length, 0);
+  }
+  console.log(`    botlar: ${laps} turda ${hits} lav yakalaması`);
+  ok(hits > 0 && hits < laps * 0.8, 'botlar çoğunlukla kaçıyor, ara sıra yakalanıyor');
+}
+
+console.log('Lav nehri');
+{
+  const track = createMapTrack('volcano'), n = track.n, river = track.sections[0], R = TRAPS.river;
+  const marks = [...track.pads.map(p => p.i), ...track.boxRows.map(f => Math.round(n * f)), ...track.geysers.map(v => v.i)];
+  ok(track.sections.length === 1 && river.type === 'river' && marks.every(i => i < river.from - R.respawnBack - 5 || i > river.to + 20),
+    'bir lav nehri var; kutu, ped ve lav ağızlarıyla çakışmıyor');
+  const drive = (lane, speed, vehicle = 'car', throttle = true) => {
+    const k = createKartState(track, undefined, vehicle), i = river.from - 12, road = Math.atan2(track.tx[i], track.tz[i]);
+    Object.assign(k, { x: track.px[i] + track.nx[i] * lane, z: track.pz[i] + track.nz[i] * lane, trackIdx: i, heading: road, moveDir: road, speed, startClock: 10 });
+    const events = []; let high = 0;
+    for (let t = 0; t < 240; t++) {
+      events.push(...stepKart(k, { ...NEUTRAL_INPUT, throttle }, dt, track, cfg)); high = Math.max(high, k.y);
+      if (events.some(e => e.type === 'fall' || e.type === 'respawn') || k.trackIdx > river.to + 12) break;
+    }
+    const saw = type => events.some(e => e.type === type);
+    return { k, events, saw, high, across: k.trackIdx > river.to && !saw('fall') };
+  };
+  for (const vehicle of Object.keys(VEHICLES)) {
+    const r = drive(river.ramp.lane, 26, vehicle);
+    ok(r.across && r.saw('ramp') && r.saw('leap') && r.high > 2.5, `${VEHICLES[vehicle].name}: hızlıyken rampadan karşıya uçuyor`);
+  }
+  const slow = drive(river.ramp.lane, 12, 'car', false);
+  ok(slow.saw('ramp') && slow.events.some(e => e.type === 'fall' && e.lava), 'yavaşken rampadan lava düşüyor');
+  const walk = drive(river.bridge.lane, 14);
+  ok(walk.across && !walk.saw('ramp'), 'köprüden yavaş da olsa geçiliyor');
+  ok(drive(-1, 24).saw('fall') && drive(8.5, 24).saw('fall'), 'rampa ve köprü dışında lava düşülüyor');
+  // düşen araç yeniden belirdiği yerden gaza basınca rampayı geçebiliyor
+  const back = slow.k;
+  for (let t = 0; t < 600 && !slow.events.some(e => e.type === 'respawn'); t++) slow.events.push(...stepKart(back, NEUTRAL_INPUT, dt, track, cfg));
+  ok(((river.from - back.trackIdx + n) % n) === R.respawnBack, 'nehrin gerisinde yeniden beliriyor');
+  for (const vehicle of Object.keys(VEHICLES)) {
+    const k = createKartState(track, undefined, vehicle), i = river.from - R.respawnBack, road = Math.atan2(track.tx[i], track.tz[i]);
+    Object.assign(k, { x: track.px[i] + track.nx[i] * river.ramp.lane, z: track.pz[i] + track.nz[i] * river.ramp.lane, trackIdx: i, heading: road, moveDir: road, speed: JUMP.respawnSpeed, startClock: 10 });
+    const events = [];
+    for (let t = 0; t < 400 && k.trackIdx <= river.to + 8; t++) events.push(...stepKart(k, { ...NEUTRAL_INPUT, throttle: true }, dt, track, cfg));
+    ok(events.some(e => e.type === 'leap'), `${VEHICLES[vehicle].name}: yeniden başlayınca rampaya yetecek hıza ulaşıyor`);
+  }
+  let leaps = 0, falls = 0, laps = 0;
+  for (let seed = 1; seed <= 6; seed++) {
+    const world = createWorld(track, makeRoster([], 8, seed), seed);
+    for (let t = 0; t < 60 * 400 && !world.cars.every(c => c.race.phase === 'finished'); t++) for (const e of stepWorld(world, {}, dt, track, cfg)) { if (e.type === 'leap') leaps++; if (e.type === 'fall') falls++; }
+    laps += world.cars.reduce((sum, c) => sum + c.race.lapTimes.length, 0);
+  }
+  console.log(`    botlar: ${laps} turda ${leaps} rampa, ${falls} düşme`);
+  ok(leaps > laps * 0.3 && falls < laps * 0.25, 'botlar iki yolu da kullanıyor, nadiren düşüyor');
+}
+
+console.log('Düşen kayalar');
+{
+  const track = createMapTrack('volcano'), n = track.n, R = TRAPS.rock, river = track.sections[0];
+  const marks = [...track.pads.map(p => p.i), ...track.boxRows.map(f => Math.round(n * f)), ...track.geysers.map(v => v.i)];
+  ok(track.rocks.length === 5 && createMapTrack('candy').rocks.length === 0, 'Yanardağ’da 5 kaya noktası var, Şeker’de yok');
+  ok(track.rocks.every(s => s.i > 60 && s.i < n - 60 && marks.every(i => Math.abs(i - s.i) > 28) && (s.i < river.from - 60 || s.i > river.to + 40)
+    && s.lanes.every(l => Math.abs(l) + R.radius <= track.roadHalf)), 'kayalar yola düşüyor; kutu, ped, lav ve nehirle çakışmıyor');
+  const spot = track.rocks[0];
+  const find = test => { for (let t = 0; t < 60; t += 0.01) if (test(rockAt(track, spot, t))) return t; };
+  const lanes = new Set();
+  for (let t = 0; t < R.period * 5; t += 0.2) lanes.add(rockAt(track, spot, t).lane);
+  ok(lanes.size === 5, 'her döngüde başka bir şeride düşüyor');
+  const falling = find(p => p.state === 'warn' && p.y < R.height * 0.8 && p.y > 0);
+  ok(rockAt(track, spot, falling + 0.1).y < rockAt(track, spot, falling).y, 'kaya yukarıdan iniyor');
+  const touch = (t, shift = 0, vehicle = 'car', speed = 0) => {
+    const p = rockAt(track, spot, t), k = createKartState(track, undefined, vehicle), road = Math.atan2(track.tx[spot.i], track.tz[spot.i]);
+    Object.assign(k, { x: p.x + track.tx[spot.i] * shift, z: p.z + track.tz[spot.i] * shift, trackIdx: spot.i, heading: road, moveDir: road, speed, startClock: goTime() + t - dt });
+    const events = stepKart(k, NEUTRAL_INPUT, dt, track, cfg);
+    return { k, p, hit: events.some(e => e.type === 'rock'), moved: Math.hypot(k.x - p.x, k.z - p.z) };
+  };
+  const impact = find(p => p.state === 'down' && p.t > 0.02);
+  ok(touch(impact, 0.5).hit, 'altında kalan savruluyor');
+  ok(!touch(impact, 9).hit && !touch(find(p => p.state === 'warn' && p.t > 0.3), 0.5).hit, 'uzaktaki ve gölgenin altından önceden geçen etkilenmiyor');
+  const solid = touch(find(p => p.state === 'down' && p.t > 0.6), -2.5, 'car', 10);
+  ok(!solid.hit && solid.moved >= R.radius + VEHICLES.car.wallRadius - 0.2, 'yere inen kaya engel oluyor');
+  const gone = touch(find(p => p.state === 'down' && p.t > R.stay - R.crumble + 0.05), 0.5);
+  ok(!gone.hit && gone.moved < 1, 'dağılan kaya engel olmuyor');
+  ok(Math.abs(touch(impact, 0.5, 'truck').k.speed) < Math.abs(touch(impact, 0.5, 'moto').k.speed), 'kamyon motosikletten daha az savruluyor');
+  let hits = 0, laps = 0;
+  for (let seed = 1; seed <= 6; seed++) {
+    const world = createWorld(track, makeRoster([], 8, seed), seed);
+    for (let t = 0; t < 60 * 400 && !world.cars.every(c => c.race.phase === 'finished'); t++) hits += stepWorld(world, {}, dt, track, cfg).filter(e => e.type === 'rock' && world.cars[e.car].race.phase === 'racing').length;
+    laps += world.cars.reduce((sum, c) => sum + c.race.lapTimes.length, 0);
+  }
+  console.log(`    botlar: ${laps} turda ${hits} kaya çarpması`);
   ok(hits < laps * 0.35, 'botlar çoğunlukla kaçıyor');
 }
 
@@ -381,6 +505,13 @@ console.log('Online harita seçimi');
     const { reached, stats, count } = await drive('ice', track => Math.round(track.n * 0.9), 80, watch);
     console.log(`    buz ${count('ice')}, gölde ${onLake.toFixed(1)} sn, delik ${count('fall')}, kartopu ${count('snow')}, düzeltme en çok ${stats.maxCorrection.toFixed(2)} birim, sert sıçrama ${stats.hardSnaps}`);
     ok(reached && count('ice') >= 4 && onLake > 1, 'online istemci buzu, gölü ve kartopu yollarını geçiyor');
+    ok(stats.hardSnaps === 0, 'tahmin ile sunucu uyumlu: sert sıçrama yok');
+  }
+  console.log('Online Yanardağ (gerçek zamanlı, 100 ms gecikme; yaklaşık 1 dakika)');
+  {
+    const { reached, stats, count } = await drive('volcano', track => Math.round(track.n * 0.93), 80);
+    console.log(`    rampa ${count('ramp')}, uçuş ${count('leap')}, düşme ${count('fall')}, lav ${count('lava')}, kaya ${count('rock')}, düzeltme en çok ${stats.maxCorrection.toFixed(2)} birim, sert sıçrama ${stats.hardSnaps}`);
+    ok(reached && count('leap') >= 1, 'online istemci lav ağızlarını, kayaları ve nehri geçiyor');
     ok(stats.hardSnaps === 0, 'tahmin ile sunucu uyumlu: sert sıçrama yok');
   }
   await slow.close();

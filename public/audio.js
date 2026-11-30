@@ -148,6 +148,10 @@ export function createAudio() {
       if (ev.type === 'gumball') { tone(190, 0.35, { type: 'sine', vol: 0.4, to: 520 }); burst(0.18, 900, { vol: 0.3, to: 200 }); }
       if (ev.type === 'ice') { tone(1500, 0.3, { type: 'triangle', vol: 0.12, to: 2300 }); burst(0.45, 5000, { vol: 0.16, to: 1800, type: 'bandpass', q: 4 }); }
       if (ev.type === 'snow') { burst(0.45, 1800, { vol: 0.45, to: 150 }); tone(130, 0.3, { type: 'sine', vol: 0.3, to: 55 }); }
+      if (ev.type === 'lava') { burst(0.7, 500, { vol: 0.5, to: 2200, type: 'bandpass', q: 0.8 }); tone(90, 0.5, { type: 'sawtooth', vol: 0.25, to: 40 }); tone(300, 0.35, { type: 'sine', vol: 0.2, to: 900 }); }
+      if (ev.type === 'ramp') { tone(220, 0.4, { type: 'sawtooth', vol: 0.14, to: 660 }); burst(0.5, 700, { vol: 0.3, to: 2600, type: 'bandpass', q: 1 }); }
+      if (ev.type === 'leap') { tone(520, 0.25, { type: 'triangle', vol: 0.2, to: 1040 }); burst(0.3, 800, { vol: 0.25, to: 200 }); }
+      if (ev.type === 'rock') { burst(0.5, 900, { vol: 0.55, to: 60 }); tone(75, 0.45, { type: 'square', vol: 0.28, to: 32 }); }
       if (ev.type === 'respawn') tone(440, 0.3, { type: 'triangle', vol: 0.18, to: 880 });
       if (ev.type === 'pad') { burst(0.35, 500, { vol: 0.28, to: 3200, type: 'bandpass', q: 2.5 }); tone(330, 0.3, { type: 'sawtooth', vol: 0.1, to: 990 }); }
       if (ev.type === 'draft') burst(0.7, 900, { vol: 0.3, to: 2400, type: 'bandpass', q: 0.8 });

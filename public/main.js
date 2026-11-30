@@ -479,8 +479,13 @@ function handleEvents(events) {
     if (ev.type === 'gumball' && ev.car === session.me.id) { flashText = 'sakız çarptı!'; flashTimer = 1.1; view.shake(0.55); }
     if (ev.type === 'snow') view.snowBurst(ev.car);
     if (ev.type === 'snow' && ev.car === session.me.id) { flashText = 'kartopu çarptı!'; flashTimer = 1.1; view.shake(0.55); }
+    if (ev.type === 'leap' && ev.car === session.me.id) { flashText = 'uçtun! turbo'; flashTimer = 0.9; }
+    if (ev.type === 'rock') view.rockBurst(ev.car);
+    if (ev.type === 'rock' && ev.car === session.me.id) { flashText = 'kaya çarptı!'; flashTimer = 1.1; view.shake(0.65); }
+    if (ev.type === 'lava') view.lavaBurst(ev.car);
+    if (ev.type === 'lava' && ev.car === session.me.id) { flashText = 'lav fışkırdı!'; flashTimer = 1.1; view.shake(0.6); }
     if (ev.type === 'ice' && ev.car === session.me.id) { flashText = 'buz! kaygan zemin'; flashTimer = 0.8; }
-    if (ev.type === 'fall' && ev.car === session.me.id) { flashText = ev.hole ? 'buz deliği!<small>gölün başından devam</small>' : 'düştün!<small>bölümün başından devam</small>'; flashTimer = 2; }
+    if (ev.type === 'fall' && ev.car === session.me.id) { flashText = ev.lava ? 'lava düştün!<small>nehrin gerisinden devam</small>' : ev.hole ? 'buz deliği!<small>gölün başından devam</small>' : 'düştün!<small>bölümün başından devam</small>'; flashTimer = 2; }
     if (ev.type === 'caramel' && ev.car === session.me.id) { flashText = 'yapışkan karamel!'; flashTimer = 0.9; }
     if (ev.type === 'draft') { flashText = 'rüzgar koridoru!'; flashTimer = 0.9; }
     if (ev.type === 'startBoost') { flashText = 'süper kalkış!'; flashTimer = 1.0; }
@@ -608,8 +613,13 @@ function drawMapBase() {
       for (let i = s.from; i < s.to; i++) g[i > s.from ? 'lineTo' : 'moveTo'](...spot(track.px[i], track.pz[i]));
       g.strokeStyle = color; g.lineWidth = width; g.stroke();
     };
-    line('#10141e', track.roadHalf * 2 * k + 5);
-    if (s.type === 'bridge') line('#a0623a', s.halfWidth * 2 * k);
+    line(s.type === 'river' ? '#ff6a1f' : '#10141e', track.roadHalf * 2 * k + 5);
+    if (s.type === 'river') for (const [part, color] of [[s.ramp, '#ffd23f'], [s.bridge, '#9a8a92']]) {
+      g.beginPath();
+      for (let i = s.from - 3; i < s.to + 3; i++) g[i > s.from - 3 ? 'lineTo' : 'moveTo'](...spot(track.px[i] + track.nx[i] * part.lane, track.pz[i] + track.nz[i] * part.lane));
+      g.strokeStyle = color; g.lineWidth = part.half * 2 * k; g.stroke();
+    }
+    else if (s.type === 'bridge') line('#a0623a', s.halfWidth * 2 * k);
     else for (const p of s.platforms) { g.fillStyle = '#ff8fc0'; g.beginPath(); g.arc(...spot(p.x, p.z), Math.max(4, p.radius * k), 0, Math.PI * 2); g.fill(); }
   }
   g.strokeStyle = '#b57bff'; g.lineWidth = 4; g.setLineDash([5, 4]); // sakız topu geçitleri
@@ -624,6 +634,14 @@ function drawMapBase() {
     g.stroke();
   }
   g.setLineDash([]);
+  for (const v of track.geysers) { // lav ağızları
+    g.fillStyle = '#ff7a1f'; g.beginPath(); g.arc(...spot(v.x, v.z), Math.max(3.5, v.radius * k), 0, Math.PI * 2); g.fill();
+  }
+  g.strokeStyle = '#e8d6da'; g.lineWidth = 2.5; // kaya düşen yerler
+  for (const spot_ of track.rocks) {
+    const [x, y] = spot(track.px[spot_.i], track.pz[spot_.i]);
+    g.beginPath(); g.moveTo(x - 4.5, y - 4.5); g.lineTo(x + 4.5, y + 4.5); g.moveTo(x + 4.5, y - 4.5); g.lineTo(x - 4.5, y + 4.5); g.stroke();
+  }
   g.fillStyle = '#4ff2ff'; // hız pedleri
   for (const p of track.pads || []) { g.beginPath(); g.arc(mapView.ox + p.x * k, mapView.oz + p.z * k, 4.5, 0, Math.PI * 2); g.fill(); }
 }

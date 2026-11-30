@@ -4,7 +4,8 @@ import { isStalled } from './audio.js';
 import { createItemsView } from './items-view.js';
 import { toon, createSky } from './toon.js';
 import { THEMES } from './themes.js';
-import { buildTraps, buildSections, buildGumballs, buildIce, buildLake, buildSnowballs } from './traps.js';
+import { buildTraps, buildSections, buildGumballs, buildIce, buildLake, buildSnowballs, buildGeysers, buildRocks } from './traps.js';
+import { createEmbers } from './volcano.js';
 import { createSnowfall } from './ice.js';
 import { createScenery } from './scenery.js';
 import { buildKart } from './vehicles.js';
@@ -56,7 +57,7 @@ function paintTheme(theme) {
 }
 
 // haritaya bağlı her şey (pist, duvarlar, çevre) bu grupta; harita değişince yeniden kurulur
-let track, RH, level, scenery, padTexture, rollGumballs, rollSnowballs, snowfall, dustColor;
+let track, RH, level, scenery, padTexture, rollGumballs, rollSnowballs, runGeysers, dropRocks, snowfall, dustColor;
 
 // pist bantları (merkez çizgisinden ofsetli şeritler)
 function bandMesh(o1, o2, y, colorAt) {
@@ -174,8 +175,10 @@ buildTraps(level, track);
 buildIce(level, track);
 buildLake(level, track);
 rollSnowballs = buildSnowballs(level, track);
+runGeysers = buildGeysers(level, track);
+dropRocks = buildRocks(level, track);
 dustColor = theme.dust;
-snowfall = theme.snowfall ? createSnowfall(level) : null;
+snowfall = theme.snowfall ? createSnowfall(level) : theme.embers ? createEmbers(level) : null;  // havada uçuşanlar
 buildSections(level, track);
 rollGumballs = buildGumballs(level, track);
 }
@@ -381,7 +384,7 @@ function render({ cars, me, alpha, dt, steer, maxSpeed, offset, items }) {
   // sakızlar çarpışmayla aynı saati kullanır (kendi arabanın tahmin edilen saati, kareler arası yumuşatılmış)
   if (me) {
     const clock = me.kart.startClock - (1 - alpha) / 60;
-    rollGumballs(clock); rollSnowballs(clock);
+    rollGumballs(clock); rollSnowballs(clock); runGeysers(clock); dropRocks(clock);
   }
   padTexture.offset.y = (padTexture.offset.y - dt * 2.5) % 1;
   itemsView.update(items, cars, views, dt);
@@ -438,7 +441,16 @@ return {
     const v = views.get(carId);
     if (!v) return;
     const { x, z } = v.root.position, q = track.query(x, z);
-    effects.splash(x, z, inLake(track, q.idx, q.d) ? 0x8fdcff : sectionAt(track, q.idx)?.type === 'bridge' ? 0xff6f9f : 0x7a431f);
+    const type = sectionAt(track, q.idx)?.type;
+    effects.splash(x, z, inLake(track, q.idx, q.d) ? 0x8fdcff : type === 'river' ? 0xff7a1f : type === 'bridge' ? 0xff6f9f : 0x7a431f);
+  },
+  rockBurst(carId) {
+    const v = views.get(carId);
+    if (v) effects.splash(v.root.position.x, v.root.position.z, 0x8a7078);
+  },
+  lavaBurst(carId) {
+    const v = views.get(carId);
+    if (v) effects.splash(v.root.position.x, v.root.position.z, 0xff7a1f);
   },
   snowBurst(carId) {
     const v = views.get(carId);

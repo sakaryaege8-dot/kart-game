@@ -6,6 +6,7 @@ import { edgeAt } from '/shared/sim.js';
 import { toon, bake, outlineMaterial } from './toon.js';
 import { plantCandy } from './candy.js';
 import { plantIce } from './ice.js';
+import { plantVolcano, createCrater } from './volcano.js';
 
 const TAU = Math.PI * 2;
 const DARK = 0x2b3050, WHITE = 0xffffff, RED = 0xff4d5e, YELLOW = 0xffd23f, BLUE = 0x2f8cff, WOOD = 0xa8693a;
@@ -42,6 +43,7 @@ export function createScenery(scene, track, theme) {
     body.castShadow = shadow;
     scene.add(body, shell);
   }
+  scatter.add = mesh => scene.add(mesh);
 
   // duvara uzaklık (eksi: pistin içinde); göl tarafında duvar daha geridedir
   const clearance = (x, z) => {
@@ -103,6 +105,10 @@ export function createScenery(scene, track, theme) {
   // göl tabelasının önü boş kalsın
   if (track.lake) {
     for (const back of [6, 14, 22]) taken.push({ ...beside((track.lake.from - back + n) % n, -track.lake.side * (WD + 1.4)), r: 5 });
+  }
+
+  for (const s of track.sections) {
+    if (s.type === 'river') for (const back of [18, 26, 34]) taken.push({ ...beside(s.from - back, -(WD + 2)), r: 5 });
   }
 
   /* ---- tribünler (start düzlüğünde, sığan yerlere) ---- */
@@ -260,6 +266,8 @@ export function createScenery(scene, track, theme) {
       plantCandy({ part, cylinder, scatter, places, tall });
     } else if (track.theme === 'ice') {
       plantIce({ part, cylinder, scatter, places, tall });
+    } else if (track.theme === 'volcano') {
+      plantVolcano({ part, cylinder, scatter, places, tall });
     } else {
     for (const leaf of [0x2fae55, 0x7fd038]) {
       scatter([cylinder(0.4, 0.55, 2.8, 0, 1.4, 0, WOOD, 8),
@@ -332,10 +340,14 @@ export function createScenery(scene, track, theme) {
     }
   }
 
+  // Yanardağ haritasında ufukta dumanı tüten büyük dağ (start düzlüğünden görünsün)
+  const smoke = track.theme === 'volcano' ? createCrater(scene, { toon, bake }, cx + (reach + 190), cz - 60) : null;
+
   let time = 0;
   return {
     update(dt) {
       time += dt;
+      smoke?.(dt);
       moveCrowd(time); waveFlags(time);
       for (const b of balloons) { b.mesh.position.y = b.y + Math.sin(time * 0.5 + b.phase) * 2.5; b.mesh.rotation.y += dt * 0.08; }
     },

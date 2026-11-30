@@ -28,4 +28,14 @@ export const THEMES = {
     hills: [0xdbe9fa, 0xc3dbf5, 0xe8f2ff], peak: 0x6483bd, cap: 0xf2f8ff,
     bounce: 0x8fa8d0, dust: 0xf4f9ff, snowfall: true,
   },
+  volcano: {
+    banner: 'YANARDAĞ',
+    sky: { top: 0x2c1440, mid: 0x8c2f45, low: 0xff9a52, cloud: 0x6e3c52 },
+    ground: ['#59383c', '#513236'],                      // kül toprağı
+    offroad: [0x7d5750, 0x886058], road: 0x453f4f, centerLine: 0xffd98a, curb: [0xffb31f, 0x2f2029], wall: [0xff6a1f, 0x4a3440],
+    gate: 0xc2331f, roofs: [0xff5a1f, 0xffb31f, 0xc2331f], steps: [0x7a5a62, 0x92707a],
+    flowers: [0xff6a1f, 0xffc22e, 0xff3d1f],             // yerdeki korlar
+    hills: [0x4a2e36, 0x5c3840, 0x3c262e], peak: 0x4a323e, cap: 0xff6a1f,
+    bounce: 0xb0503a, dust: 0xa98a86, embers: true,
+  },
 };

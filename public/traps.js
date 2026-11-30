@@ -1,9 +1,10 @@
 // Pist tuzaklarının görünümü: devrilmiş şeker kamışları ve karamel göletleri (yerleri pist verisinden).
 import * as THREE from 'three';
-import { gumballAt, snowballAt, goTime, TRAPS } from '/shared/sim.js';
+import { gumballAt, snowballAt, geyserAt, rockAt, goTime, TRAPS } from '/shared/sim.js';
 import { toon, bake, addOutline } from './toon.js';
 
-const RIVER = { jump: [0x5a2c12, 0x77401f], bridge: [0xd62a68, 0xee4f86] };   // çikolata nehri / çilek sosu
+const RIVER = {
+  river: [0xff5a14, 0xffd23f], jump: [0x5a2c12, 0x77401f], bridge: [0xd62a68, 0xee4f86] };   // çikolata nehri / çilek sosu
 
 // yolu enine geçen sakız topları; dönen fonksiyon her karede yarış saatiyle çağrılır
 export function buildGumballs(level, track) {
@@ -37,6 +38,135 @@ export function buildGumballs(level, track) {
       const p = gumballAt(ball, clock - goTime());
       group.position.set(p.x, 0, p.z);
       mesh.rotation.z = p.d / ball.radius;   // yuvarlanma
+    }
+  };
+}
+
+// lav ağızları: taş halka, uyarıda büyüyen kızıllık, fışkırmada lav sütunu; dönen fonksiyon her karede yarış saatiyle çağrılır
+export function buildGeysers(level, track) {
+  const vents = (track.geysers || []).map((vent, index) => {
+    const r = vent.radius, group = new THREE.Group();
+    group.position.set(vent.x, 0, vent.z); level.add(group);
+    const flat = (radius, y, color, opacity = 1) => {
+      const m = new THREE.Mesh(new THREE.CircleGeometry(radius, 28).rotateX(-Math.PI / 2),
+        new THREE.MeshBasicMaterial({ color, transparent: opacity < 1, opacity, depthWrite: opacity === 1 }));
+      m.position.y = y; group.add(m); return m;
+    };
+    flat(r * 1.12, 0.07, 0x1f131a);
+    const core = flat(r * 0.7, 0.085, 0xa8300f);
+    const heat = flat(r, 0.095, 0xff8a1f, 0.5);                     // uyarı: merkezden büyür
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(r, 0.16, 6, 32).rotateX(Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0x5a2a1a }));
+    rim.position.y = 0.13; group.add(rim);
+    const stones = Array.from({ length: 9 }, (_, k) => {
+      const a = k / 9 * Math.PI * 2 + index, m = new THREE.Mesh(new THREE.DodecahedronGeometry(0.36, 0), toon(0x4a3640));
+      m.position.set(Math.cos(a) * r * 1.16, 0.14, Math.sin(a) * r * 1.16); return m;
+    });
+    group.add(bake(stones, 0.05));
+    // fışkırma: iç içe iki sütun ve savrulan damlalar
+    const jet = new THREE.Group(); group.add(jet);
+    for (const [top, bottom, color, opacity] of [[0.32, 0.82, 0xff5a14, 0.88], [0.14, 0.48, 0xffd23f, 1]]) {
+      const shape = new THREE.CylinderGeometry(r * top, r * bottom, 7.5, 18, 8, true).translate(0, 3.75, 0);
+      // dalgalı yüzey: düz bir boru gibi görünmesin
+      const pos = shape.attributes.position;
+      for (let v = 0; v < pos.count; v++) {
+        const bulge = 1 + Math.sin(pos.getY(v) * 2.3 + Math.atan2(pos.getZ(v), pos.getX(v)) * 3) * 0.2;
+        pos.setX(v, pos.getX(v) * bulge); pos.setZ(v, pos.getZ(v) * bulge);
+      }
+      jet.add(new THREE.Mesh(shape, new THREE.MeshBasicMaterial({ color, transparent: opacity < 1, opacity, side: THREE.DoubleSide })));
+    }
+    // tepede kaynayan lav topakları
+    [[0, 7.7, 0, 0.5, 0xffd23f], [0.7, 7.1, 0.2, 0.42, 0xff7a14], [-0.65, 7.3, -0.25, 0.38, 0xff5a14], [0.1, 8.5, -0.1, 0.3, 0xffb31f], [-0.2, 6.6, 0.6, 0.34, 0xff7a14]]
+      .forEach(([x, y, z, size, color]) => {
+        const m = new THREE.Mesh(new THREE.IcosahedronGeometry(r * size, 1), new THREE.MeshBasicMaterial({ color }));
+        m.position.set(x, y, z); jet.add(m);
+      });
+    const dropPaint = new THREE.MeshBasicMaterial({ color: 0xffb31f }), dropShape = new THREE.IcosahedronGeometry(0.45, 0);
+    const drops = Array.from({ length: 12 }, () => { const m = new THREE.Mesh(dropShape, dropPaint); group.add(m); return m; });
+    return { vent, core, heat, rim, jet, drops };
+  });
+  return clock => {
+    for (const { vent, core, heat, rim, jet, drops } of vents) {
+      const { state, k } = geyserAt(vent, clock - goTime());
+      const warn = state === 'warn', blast = state === 'blast';
+      heat.visible = warn || blast;
+      heat.scale.setScalar(warn ? 0.25 + 0.75 * k : 1);
+      heat.material.opacity = warn ? 0.45 + 0.35 * Math.abs(Math.sin(k * k * 22)) : 0.9;  // yaklaştıkça daha hızlı yanıp söner
+      core.material.color.set(blast ? 0xffd23f : warn ? 0xff5a14 : 0x8a260c);
+      rim.material.color.set(blast || warn ? 0xffc22e : 0x5a2a1a);
+      const rise = blast ? Math.min(1, k * 6, (1 - k) * 4) : 0;
+      jet.visible = rise > 0.01;
+      jet.scale.set(1 + Math.sin(clock * 40) * 0.06, rise, 1 + Math.cos(clock * 37) * 0.06);
+      drops.forEach((m, d) => {
+        m.visible = blast;
+        if (!blast) return;
+        const u = (k * 1.6 + d / drops.length) % 1, a = d * 2.4;
+        m.position.set(Math.cos(a) * (0.6 + u * 2.6), 7.5 * rise + 3.5 * u - 9 * u * u, Math.sin(a) * (0.6 + u * 2.6));
+        m.scale.setScalar(1.1 - u * 0.7);
+      });
+    }
+  };
+}
+
+// düşen kayalar: büyüyen gölge ve kırmızı halka, gökten inen kaya, dağılırken küçülme; dönen fonksiyon her karede çağrılır
+export function buildRocks(level, track) {
+  const R = TRAPS.rock;
+  const rocks = (track.rocks || []).map((spot, index) => {
+    const parts = [new THREE.Mesh(new THREE.DodecahedronGeometry(R.radius, 0), toon(0x6b525c))];
+    for (const [x, y, z, s, color] of [[1.2, 0.7, 0.6, 0.9, 0x7d626c], [-1.1, 0.3, -0.7, 1, 0x57414a], [-0.3, 1.2, 0.9, 0.75, 0x6b525c], [0.4, -0.5, -1.3, 0.8, 0x7d626c]]) {
+      const m = new THREE.Mesh(new THREE.DodecahedronGeometry(s, 0), toon(color)); m.position.set(x, y, z); parts.push(m);
+    }
+    // kızgın çatlaklar
+    for (let k = 0; k < 7; k++) {
+      const y = 1 - (k + 0.5) / 3.5, a = k * 2.4 + index, flat = Math.sqrt(1 - y * y);
+      const m = new THREE.Mesh(new THREE.TetrahedronGeometry(0.42), toon(0xff7a1f, { emissive: 0xa63a00 }));
+      m.position.set(Math.cos(a) * flat, y, Math.sin(a) * flat).multiplyScalar(R.radius * 0.9); m.rotation.set(a, y * 3, 0); parts.push(m);
+    }
+    const mesh = bake(parts, 0.1); level.add(mesh);
+    const shadow = new THREE.Mesh(new THREE.CircleGeometry(1, 30).rotateX(-Math.PI / 2),
+      new THREE.MeshBasicMaterial({ color: 0x0c0508, transparent: true, opacity: 0.5, depthWrite: false }));
+    const ring = new THREE.Mesh(new THREE.RingGeometry(0.72, 1, 36).rotateX(-Math.PI / 2),
+      new THREE.MeshBasicMaterial({ color: 0xff2f2f, transparent: true, depthWrite: false, side: THREE.DoubleSide }));
+    level.add(shadow, ring);
+    return { spot, mesh, shadow, ring, index };
+  });
+  // tabela: ilk ve tek başına kalan kaya noktalarından önce
+  const starts = (track.rocks || []).filter((s, k, all) => !all.some(o => o.i < s.i && s.i - o.i < 90));
+  if (starts.length) {
+    const cv = document.createElement('canvas'); cv.width = cv.height = 256;
+    const g = cv.getContext('2d');
+    g.lineJoin = 'round';
+    g.beginPath(); g.moveTo(128, 16); g.lineTo(244, 232); g.lineTo(12, 232); g.closePath();
+    g.fillStyle = '#ffd23f'; g.fill(); g.lineWidth = 16; g.strokeStyle = '#e5243b'; g.stroke();
+    g.fillStyle = '#2a1c24';
+    for (const rock of [[[96, 196], [82, 160], [112, 134], [148, 148], [154, 188], [128, 208]], [[150, 120], [142, 98], [162, 86], [178, 102], [170, 122]], [[104, 104], [100, 90], [114, 82], [122, 96]]]) {
+      g.beginPath(); rock.forEach(([x, y], k) => g[k ? 'lineTo' : 'moveTo'](x, y)); g.fill();
+    }
+    const texture = new THREE.CanvasTexture(cv); texture.colorSpace = THREE.SRGBColorSpace; texture.anisotropy = 4;
+    const face = new THREE.MeshBasicMaterial({ map: texture, transparent: true, side: THREE.DoubleSide });
+    for (const spot of starts) for (const side of [1, -1]) {
+      const i = (spot.i - 24 + track.n) % track.n, o = side * (track.wallDist + 1.6);
+      const sign = new THREE.Mesh(new THREE.PlaneGeometry(3.4, 3.4), face);
+      sign.position.set(track.px[i] + track.nx[i] * o, 2.9, track.pz[i] + track.nz[i] * o);
+      sign.rotation.y = Math.atan2(track.tx[i], track.tz[i]) + Math.PI;
+      level.add(sign);
+    }
+  }
+  return clock => {
+    for (const { spot, mesh, shadow, ring, index } of rocks) {
+      const p = rockAt(track, spot, clock - goTime());
+      const warn = p.state === 'warn', down = p.state === 'down';
+      const left = down ? Math.max(0, R.stay - p.t) : R.stay;
+      const size = down && left < R.crumble ? Math.max(0.05, left / R.crumble) : 1;      // sonda dağılır
+      mesh.visible = down || (warn && p.y < R.height - 0.01);
+      mesh.position.set(p.x, p.y + R.radius * 0.75 * size, p.z);
+      mesh.scale.setScalar(size);
+      mesh.rotation.set(index + p.y * 0.12, index * 2 + p.y * 0.07, 0);
+      shadow.visible = warn || (down && left >= R.crumble);
+      ring.visible = warn;
+      const grow = warn ? 0.3 + 0.7 * p.t / R.warn : 1;
+      shadow.position.set(p.x, 0.11, p.z); shadow.scale.setScalar(R.radius * 1.15 * grow);
+      ring.position.set(p.x, 0.12, p.z); ring.scale.setScalar(R.radius * 1.35);
+      if (warn) ring.material.opacity = 0.35 + 0.65 * Math.abs(Math.sin(p.t * p.t * 9));
     }
   };
 }
@@ -247,31 +377,44 @@ export function buildSections(level, track) {
   for (const s of track.sections) {
     // nehir
     const half = track.wallDist + 0.8, positions = [], colors = [], c = new THREE.Color();
+    const hot = new THREE.Color(RIVER.river[1]), crust = new THREE.Color(0x7a1a10);
     for (let i = s.from; i < s.to; i++) {
       const j = i + 1;
-      for (let lane = 0; lane < 8; lane++) {
-        const o1 = -half + lane * half / 4, o2 = o1 + half / 4;
+      for (let lane = 0; lane < 16; lane++) {
+        const o1 = -half + lane * half / 8, o2 = o1 + half / 8;
         const at = (k, o) => [px[k] + nx[k] * o, 0.03, pz[k] + nz[k] * o];
-        for (const v of [at(i, o1), at(i, o2), at(j, o1), at(i, o2), at(j, o2), at(j, o1)]) positions.push(...v);
-        c.set(RIVER[s.type][Math.sin(i * 0.35 + lane * 1.7) > 0.55 ? 1 : 0]);
-        for (let v = 0; v < 6; v++) colors.push(c.r, c.g, c.b);
+        const corners = [[i, o1], [i, o2], [j, o1], [i, o2], [j, o2], [j, o1]];
+        for (const [k, o] of corners) positions.push(...at(k, o));
+        if (s.type !== 'river') c.set(RIVER[s.type][Math.sin(i * 0.35 + lane * 1.7) > 0.55 ? 1 : 0]);
+        for (const [k, o] of corners) {
+          // lav: köşeden köşeye yumuşak geçen sıcak ve koyu damarlar
+          if (s.type === 'river') {
+            const flow = Math.sin(k * 0.55 + Math.sin(o * 0.5) * 2.2) + Math.sin(o * 0.75 + k * 0.23);
+            c.set(RIVER.river[0]).lerp(hot, Math.max(0, Math.min(1, flow * 0.6)));
+            c.lerp(crust, Math.max(0, Math.min(1, -flow * 0.45 - 0.15)));
+          }
+          colors.push(c.r, c.g, c.b);
+        }
       }
     }
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
     geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
     geometry.computeVertexNormals();
-    const river = new THREE.Mesh(geometry, toon(0xffffff, { vertexColors: true, side: THREE.DoubleSide }));
+    // lav kendi ışığıyla parlar, diğerleri gölge alır
+    const river = new THREE.Mesh(geometry, s.type === 'river' ? new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide })
+      : toon(0xffffff, { vertexColors: true, side: THREE.DoubleSide }));
     river.receiveShadow = true; level.add(river);   // gölge, havadaki aracın yerini gösterir
     // yolun kesildiği kenarlar
     for (const i of [s.from, s.to]) {
-      const lip = block(half * 2, 0.22, 1.1, s.type === 'jump' && i === s.from ? 0x35d6b5 : 0xfff4fa);
+      const lip = block(half * 2, 0.22, 1.1, s.type === 'river' ? 0x2a1c24 : s.type === 'jump' && i === s.from ? 0x35d6b5 : 0xfff4fa);
       lip.position.set(px[i], 0.05, pz[i]); lip.rotation.y = heading(i);
       if (s.type === 'bridge') lip.scale.x = (s.halfWidth + 1) / half;
       level.add(lip);
     }
 
-    if (s.type === 'jump') {
+    if (s.type === 'river') buildCrossing(level, track, s);
+    else if (s.type === 'jump') {
       const tints = [0xff4f8b, 0x35d6b5, 0xffb31f, 0x9a6bff, 0xff6a3d];
       s.platforms.forEach((p, k) => {
         const g = new THREE.Group(); g.position.set(p.x, 0, p.z);
@@ -299,6 +442,73 @@ export function buildSections(level, track) {
       }
     }
   }
+}
+
+// lav nehrinin üstü: sarı-siyah rampa, dar taş köprü, yüzen kayalar ve yol gösteren tabela
+function buildCrossing(level, track, s) {
+  const { ramp, bridge } = s, R = TRAPS.river;
+  const at = (i, o) => [track.px[i] + track.nx[i] * o, track.pz[i] + track.nz[i] * o];
+  const heading = i => Math.atan2(track.tx[i], track.tz[i]);
+  // rampa: eğimli yüzey şeritlerden, yanları kapalı
+  const stripes = { positions: [], colors: [] }, c = new THREE.Color();
+  const quad = (a, b, cc, d, color) => {
+    c.set(color);
+    for (const v of [a, b, cc, b, d, cc]) { stripes.positions.push(...v); stripes.colors.push(c.r, c.g, c.b); }
+  };
+  const start = s.from - R.rampLength;
+  const point = (i, o, up) => { const [x, z] = at(i, o); return [x, up ? 0.08 + R.rampHeight * (i - start) / R.rampLength : 0.08, z]; };
+  for (let i = start; i < s.from; i++) {
+    const color = (i - start) % 2 ? 0x2f2029 : 0xffc22e;
+    quad(point(i, ramp.lane - ramp.half, true), point(i, ramp.lane + ramp.half, true), point(i + 1, ramp.lane - ramp.half, true), point(i + 1, ramp.lane + ramp.half, true), color);
+    for (const o of [ramp.lane - ramp.half, ramp.lane + ramp.half]) quad(point(i, o, false), point(i, o, true), point(i + 1, o, false), point(i + 1, o, true), 0x6a4a52);
+  }
+  quad(point(s.from, ramp.lane - ramp.half, false), point(s.from, ramp.lane + ramp.half, false), point(s.from, ramp.lane - ramp.half, true), point(s.from, ramp.lane + ramp.half, true), 0x5a3a42);
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(stripes.positions, 3));
+  geometry.setAttribute('color', new THREE.Float32BufferAttribute(stripes.colors, 3));
+  geometry.computeVertexNormals();
+  const slope = new THREE.Mesh(geometry, toon(0xffffff, { vertexColors: true, side: THREE.DoubleSide }));
+  level.add(slope);
+  // taş köprü ve kenar taşları
+  const stone = new THREE.DodecahedronGeometry(0.42, 0), edgeColor = toon(0xc9b4ba);
+  for (let i = s.from - 1, k = 0; i < s.to + 1; i += 3, k++) {
+    const [x, z] = at(i + 1, bridge.lane);
+    const slab = new THREE.Mesh(new THREE.BoxGeometry(bridge.half * 2 + 0.3, 0.5, 3.05), toon(k % 2 ? 0x6e5c66 : 0x82707a));
+    slab.position.set(x, -0.1, z); slab.rotation.y = heading(i + 1); slab.receiveShadow = true; level.add(slab);
+    for (const side of [1, -1]) {
+      const [ex, ez] = at(i, bridge.lane + side * (bridge.half + 0.25));
+      const m = new THREE.Mesh(stone, edgeColor); m.position.set(ex, 0.28, ez); level.add(m);
+    }
+  }
+  // lavda yüzen kara kayalar (köprü ve rampanın dışında)
+  const rock = toon(0x33222a);
+  for (let i = s.from + 3, k = 0; i < s.to - 2; i += 4, k++) {
+    for (const o of [-11.5 + (k % 2) * 1.2, ramp.lane + ramp.half + 2.2 + (k % 3), -1.6 + (k % 2)]) {
+      const [x, z] = at(i, o);
+      const m = new THREE.Mesh(new THREE.DodecahedronGeometry(0.5 + ((k + Math.abs(o)) % 3) * 0.22, 0), rock);
+      m.position.set(x, 0.05, z); m.scale.y = 0.45; m.rotation.y = k * 1.7 + o; level.add(addOutline(m, 0.07));
+    }
+  }
+  // tabela: solda köprü, sağda rampa
+  const cv = document.createElement('canvas'); cv.width = 512; cv.height = 192;
+  const g = cv.getContext('2d');
+  g.fillStyle = '#ffd23f'; g.fillRect(0, 0, 512, 192); g.fillStyle = '#2a1420'; g.fillRect(10, 10, 492, 172);
+  g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.fillStyle = '#ff7a1f'; g.font = '900 52px system-ui, sans-serif'; g.fillText('LAV NEHRİ', 256, 52);
+  g.font = '900 46px system-ui, sans-serif';
+  g.fillStyle = '#ffffff'; g.fillText('\u25C0 KÖPRÜ', 140, 134);
+  g.fillStyle = '#ffd23f'; g.fillText('RAMPA \u25B6', 372, 134);
+  const texture = new THREE.CanvasTexture(cv); texture.colorSpace = THREE.SRGBColorSpace; texture.anisotropy = 4;
+  const i = s.from - 18, o = -(track.wallDist + 2);
+  const sign = new THREE.Group(); const [sx, sz] = at(i, o);
+  sign.position.set(sx, 0, sz); sign.rotation.y = heading(i) + Math.PI;
+  const face = new THREE.Mesh(new THREE.PlaneGeometry(8, 3), new THREE.MeshBasicMaterial({ map: texture }));
+  face.position.set(0, 4.2, 0.17);
+  const posts = [[0, 4.2, 8.3, 3.25], [-2.8, 1.4, 0.35, 2.8], [2.8, 1.4, 0.35, 2.8]].map(([x, y, w, h]) => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.3), toon(0x2a1c24)); m.position.set(x, y, 0); return m;
+  });
+  sign.add(bake(posts, 0.07), face);
+  level.add(sign);
 }
 
 const RED = 0xe5243b, WHITE = 0xffffff;
