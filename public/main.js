@@ -3,11 +3,12 @@ import { createGlitch } from './glitch.js';
 import {
   TUNABLES, F, START, goTime, defaultTuning, clamp, MAPS, cleanMap, createMapTrack,
   RACE, BOTS, makeRoster, createWorld, resetWorld, stepWorld, standings, NEUTRAL_INPUT,
-  VEHICLES, cleanVehicle, vehicleCfg, ITEMS, MECH,
+  VEHICLES, cleanVehicle, vehicleCfg, ITEMS, MECH, DRIVERS,
 } from '/shared/sim.js';
 import { createAudio, isStalled } from './audio.js';
 import { createRenderer } from './render.js';
 import { createOnlineSession } from './net.js';
+import { vehiclePreviews, kartPictures, mapPreview } from './previews.js';
 
 const STEP = 1 / 60;
 const el = id => document.getElementById(id);
@@ -89,8 +90,8 @@ function useSession(next) {
   view.setCars(session.world.cars, session.me.id);
   const type = session.me.kart.vehicle;
   record = loadRecord(type);
-  // turbo barının genişliği deponun büyüklüğünü gösterir
-  barEl.style.width = Math.round(VEHICLES[type].tank / MAX_TANK * 100) + '%';
+  // turbo halkasının boyu deponun büyüklüğünü gösterir
+  barEl.style.setProperty('--tank', (VEHICLES[type].tank / MAX_TANK).toFixed(3));
   setText(el('vehicleName'), VEHICLES[type].name.toLocaleUpperCase('tr'));
   newRecordThisRace = false;
   resultsEl.hidden = true;
@@ -138,11 +139,17 @@ function readInput() {
 
 /* ===================== ekranlar: menü / lobi / oyun ===================== */
 let screen = 'menu';
+let helpTimer = 0;
+const HELP_MS = 9000;
 function showScreen(name) {
   screen = name;
   el('menu').hidden = name !== 'menu';
   el('lobby').hidden = name !== 'lobby';
   document.body.classList.toggle('ingame', name === 'game');
+  // tuş yazısı yarışa girince bir süre görünür
+  clearTimeout(helpTimer);
+  document.body.classList.remove('helpgone');
+  if (name === 'game') helpTimer = setTimeout(() => document.body.classList.add('helpgone'), HELP_MS);
   if (name !== 'game') { keys.clear(); resultsEl.hidden = true; }
 }
 function setMenuError(text) { el('menuError').textContent = text || ''; }
@@ -174,9 +181,10 @@ const MAX_TANK = Math.max(...Object.values(VEHICLES).map(v => v.tank));
   const stats = [['Hız', v => v.speed], ['Turbo', v => v.tank * v.boost], ['Dönüş', v => v.turn], ['Ağırlık', v => v.weight]];
   const max = stats.map(([, f]) => Math.max(...Object.values(VEHICLES).map(f)));
   const min = stats.map(([, f]) => Math.min(...Object.values(VEHICLES).map(f)));
+  const pictures = vehiclePreviews();
   for (const box of document.querySelectorAll('.vehicles')) {
     box.innerHTML = Object.entries(VEHICLES).map(([type, v]) =>
-      `<button type="button" class="vehicle" data-type="${type}"><b>${v.name}</b>` +
+      `<button type="button" class="vehicle" data-type="${type}">${pictures[type] ? `<img src="${pictures[type]}" alt="">` : ''}<b>${v.name}</b>` +
       stats.map(([label, f], i) => `<span>${label}<i><u style="width:${Math.round(30 + 70 * (f(v) - min[i]) / (max[i] - min[i]))}%"></u></i></span>`).join('') +
       '</button>').join('');
     box.addEventListener('click', e => {
@@ -216,7 +224,7 @@ function pickMap(id, inLobby) {
   if (useMap(myMap)) useSession(createSoloSession(false));
 }
 for (const box of document.querySelectorAll('.maps')) {
-  box.innerHTML = Object.entries(MAPS).map(([id, m]) => `<button type="button" class="map" data-map="${id}">${m.name}</button>`).join('');
+  box.innerHTML = Object.entries(MAPS).map(([id, m]) => `<button type="button" class="map" data-map="${id}">${mapPreview(trackFor(id))}${m.name}</button>`).join('');
   box.addEventListener('click', e => {
     const button = e.target.closest('.map');
     if (button) { button.blur(); pickMap(button.dataset.map, !!box.closest('#lobby')); }
@@ -281,13 +289,21 @@ async function enterRoom(event, data) {
   });
 }
 
+// yarışçı listesi: renk, yarışta alacağı aracın rengidir; boş yerler botla dolacaksa öyle yazar
+function showPlayers() {
+  const rows = room.players.map((p, k) =>
+    `<li class="${p.id === room.youId ? 'me' : ''}" style="--car:${hex(DRIVERS[k].color)}"><i></i><span class="who">${esc(p.name)}${p.id === room.youId ? ' (sen)' : ''}</span>`
+    + `<small>${VEHICLES[cleanVehicle(p.vehicle)].name}</small>${p.id === room.hostId ? '<b>Oda sahibi</b>' : ''}${p.racing ? '<b class="racing">Yarışta</b>' : ''}</li>`);
+  while (rows.length < DRIVERS.length) rows.push(`<li class="empty"><i></i><span class="who">${room.bots ? 'Bot' : 'Boş yer'}</span></li>`);
+  el('playerList').innerHTML = rows.join('');
+}
+
 function onRoom(next) {
   const previous = room;
   room = next;
   const host = room.hostId === room.youId;
   el('roomCode').textContent = room.code;
-  el('playerList').innerHTML = room.players.map(p =>
-    `<li><span>${esc(p.name)}${p.id === room.youId ? ' (sen)' : ''}</span><small>${VEHICLES[cleanVehicle(p.vehicle)].name} ${p.id === room.hostId ? 'oda sahibi' : ''}${p.racing ? ' yarışta' : ''}</small></li>`).join('');
+  showPlayers();
   el('botsBox').checked = room.bots;
   el('botsBox').disabled = !host || room.state === 'racing';
   el('itemsBox').checked = room.items;
@@ -369,7 +385,7 @@ function setPanelMode(online) {
 }
 function togglePanel() {
   const p = el('panel'); p.classList.toggle('collapsed');
-  el('toggle').textContent = p.classList.contains('collapsed') ? '+' : '–';
+  el('toggle').textContent = p.classList.contains('collapsed') ? 'H' : '–';
 }
 el('toggle').addEventListener('click', e => { togglePanel(); e.currentTarget.blur(); });
 
@@ -397,11 +413,17 @@ const resultsEl = el('results');
 
 let standingsHtml = '';
 function updateStandingsTable() {
-  const html = session.order().map((c, i) => {
-    const time = c.race.phase === 'finished' ? fmtTime(c.race.total) : session.ended ? 'bitiremedi' : 'yarışıyor';
-    return `<tr class="${c === session.me ? 'me' : ''}"><td>${i + 1}. <i style="background:${hex(c.color)}"></i>${esc(c.name)} <small>${VEHICLES[c.kart.vehicle].name}</small></td><td>${time}</td></tr>`;
-  }).join('');
-  if (html !== standingsHtml) { standingsHtml = html; el('standTable').innerHTML = html; }
+  const order = session.order();
+  const time = c => c.race.phase === 'finished' ? fmtTime(c.race.total) : session.ended ? 'bitiremedi' : 'yarışıyor';
+  const pictures = kartPictures(order.slice(0, 3).map(c => ({ color: c.color, type: c.kart.vehicle })));
+  // kürsü: ikinci solda, birinci ortada, üçüncü sağda (okuma sırası 1-2-3 kalır, yerleşimi CSS yapar)
+  const podium = order.slice(0, 3).map((c, i) =>
+    `<li class="p${i + 1}${c === session.me ? ' me' : ''}">${pictures[i] ? `<img src="${pictures[i]}" alt="">` : ''}`
+    + `<span class="who">${esc(c.name)}</span><small>${time(c)}</small><div class="step">${i + 1}</div></li>`).join('');
+  const rest = order.slice(3).map((c, i) =>
+    `<tr class="${c === session.me ? 'me' : ''}"><td>${i + 4}. <i style="background:${hex(c.color)}"></i>${esc(c.name)} <small>${VEHICLES[c.kart.vehicle].name}</small></td><td>${time(c)}</td></tr>`).join('');
+  const html = podium + rest;
+  if (html !== standingsHtml) { standingsHtml = html; el('podium').innerHTML = podium; el('standTable').innerHTML = rest; }
 }
 
 function updateResultButtons() {
@@ -419,6 +441,9 @@ function showResults() {
   setText(el('resTitle'), race.phase === 'finished' ? `YARIŞ BİTTİ — ${place}. oldun` : 'SÜRE DOLDU');
   standingsHtml = '';
   updateStandingsTable();
+  // basamaklar yalnızca ekran açılırken yükselir (liste tazelenince yinelenmez)
+  resultsEl.classList.add('enter');
+  setTimeout(() => resultsEl.classList.remove('enter'), 1200);
   const best = race.lapTimes.length ? Math.min(...race.lapTimes) : null;
   el('resTable').innerHTML = race.lapTimes.map((t, i) =>
     `<tr class="${t === best ? 'best' : ''}"><td>Tur ${i + 1}${race.lapEligible[i] ? '' : ' *'}</td><td>${fmtTime(t)}</td></tr>`).join('') +
@@ -510,13 +535,13 @@ function handleEvents(events) {
 let missileBeep = 0;
 const glitch = createGlitch(el('glitch'), el('c'));
 const countdownEl = el('countdown');
-const spdEl = el('spd'), barEl = el('bar'), fillEl = el('fill'), barPctEl = el('barPct'), statusEl = el('status');
+const spdEl = el('spd'), barEl = el('bar'), barPctEl = el('barPct'), statusEl = el('status');
 
 function updateHud(dt) {
   const kart = session.me.kart, race = session.me.race;
   setText(spdEl, String(Math.round(Math.abs(kart.speed) * 3.6)));
   spdEl.classList.toggle('boost', kart.boostExtra > 0.01);
-  fillEl.style.width = (kart.bar * 100).toFixed(1) + '%';
+  barEl.style.setProperty('--fill', kart.bar.toFixed(3));
   setText(barPctEl, Math.floor(kart.bar * 100) + '%');
   barEl.classList.toggle('ready', kart.bar >= F.bigThreshold);
   barEl.classList.toggle('active', kart.bigActive);
@@ -575,7 +600,10 @@ function updateHud(dt) {
   slot.classList.toggle('full', !!active);
 
   // yarış kutusu
-  setText(el('posNo'), `${session.order().indexOf(session.me) + 1}./${session.world.cars.length}`);
+  const place = session.order().indexOf(session.me) + 1;
+  setText(el('posNo'), `${place}.`);
+  setText(el('posTotal'), `/${session.world.cars.length}`);
+  el('rank').dataset.place = place;
   setText(lapNoEl, `${race.lap}/${RACE.laps}`);
   const total = session.raceTime();
   const lapNow = race.phase === 'finished' ? race.lapTimes[race.lapTimes.length - 1] : total - race.lapStart;
