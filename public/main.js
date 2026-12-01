@@ -5,7 +5,7 @@ import {
   RACE, BOTS, makeRoster, createWorld, resetWorld, stepWorld, standings, NEUTRAL_INPUT,
   VEHICLES, cleanVehicle, vehicleCfg, ITEMS, MECH, DRIVERS, TRAPS, crossingAt, stormAt,
 } from '/shared/sim.js';
-import { ARENA, createArena, resetArena, stepArena, createArenaTrack, createMatch, scoreRound, nextRound, matchTable, trailGap } from '/shared/arena.js';
+import { ARENA, createArena, resetArena, stepArena, createArenaTrack, createMatch, scoreRound, nextRound, matchTable, trailGap, radiusAt } from '/shared/arena.js';
 import { createAudio, isStalled } from './audio.js';
 import { createRenderer } from './render.js';
 import { createOnlineSession, createSpectatorSession } from './net.js';
@@ -230,7 +230,7 @@ let screen = 'menu';
 let helpTimer = 0;
 const HELP_MS = 9000;
 const RACE_HELP = el('help').textContent;
-const ARENA_HELP = 'İze ya da duvara çarpan elenir · Gaz kendiliğinden · A D / ← → dönüş · Space drift · Shift turbo · R turu yinele · M ses · H panel · Esc menü';
+const ARENA_HELP = `İze ya da duvara çarpan elenir · ${ARENA.shrinkAfter}. saniyede alan daralır · Gaz kendiliğinden · A D / ← → dönüş · Space drift · Shift turbo · R turu yinele · M ses · H panel · Esc menü`;
 function showScreen(name) {
   screen = name;
   el('menu').hidden = name !== 'menu';
@@ -1038,6 +1038,10 @@ function updateArenaFeel(dt) {
     beatTimer -= dt;
     if (beatTimer <= 0) { audio.pulse(beat++, tension); beatTimer = 0.34 - tension * 0.12; }
   } else { beatTimer = 0; beat = 0; }
+  // daralma başladığı an bir kez sesle duyurulur
+  const shrinking = live && world.time >= ARENA.shrinkAfter;
+  if (shrinking && session.wasShrinking === false) { audio.shrink(); view.shake(0.4); }
+  session.wasShrinking = shrinking;
   session.nearWait = Math.max(0, (session.nearWait || 0) - dt);
   if (live && mine && !mine.out) {
     const near = trailGap(world, mine) < NEAR_GAP;
@@ -1069,6 +1073,10 @@ function updateArenaHud() {
   let html = '';
   if (screen !== 'game' || !resultsEl.hidden) html = '';
   else if (pending && askText(pending.action)) html = `<span style="color:var(--yellow)">${askText(pending.action)}</span>`;
+  else if (!world.over && mine && !mine.out && world.time > ARENA.shrinkAfter - 3 && world.time < ARENA.shrinkAfter + 2.5) {
+    html = world.time < ARENA.shrinkAfter ? `<span style="color:#ffd23f">ALAN DARALACAK<small>${Math.ceil(ARENA.shrinkAfter - world.time)}</small></span>`
+      : '<span style="color:#ff3b6b">ALAN DARALIYOR!<small>ortaya doğru kaç</small></span>';
+  }
   else if (world.over) {
     const title = world.winner === mine?.id ? '<span style="color:#ffd23f">TURU KAZANDIN!</span>'
       : world.winner === null ? 'BERABERE' : `<span style="color:${hex(world.cars[world.winner].color)}">${name(world.winner)} KAZANDI</span>`;
@@ -1289,6 +1297,14 @@ function drawMapTrails() {
   const at = p => [mapView.ox + p.x * mapView.k, mapView.oz + p.z * mapView.k];
   mapCtx.save();
   mapCtx.lineCap = mapCtx.lineJoin = 'round';
+  const radius = radiusAt(session.world.time);
+  if (radius < ARENA.radius) {                       // kapanan alan kırmızı, yeni duvar sarı
+    const cx = mapView.ox, cy = mapView.oz;
+    mapCtx.beginPath(); mapCtx.arc(cx, cy, ARENA.radius * mapView.k, 0, Math.PI * 2); mapCtx.arc(cx, cy, radius * mapView.k, 0, Math.PI * 2);
+    mapCtx.fillStyle = 'rgba(255, 47, 85, .45)'; mapCtx.fill('evenodd');
+    mapCtx.beginPath(); mapCtx.arc(cx, cy, radius * mapView.k, 0, Math.PI * 2);
+    mapCtx.strokeStyle = '#ffd23f'; mapCtx.lineWidth = 4; mapCtx.stroke();
+  }
   for (const car of session.world.cars) {
     mapCtx.strokeStyle = hex(car.color);
     if (car.trail.length > 1) {

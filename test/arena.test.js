@@ -1,5 +1,5 @@
 // İz Arenası simülasyonu: iz, elenme, tur sonu ve botlar. Sunucu ve tarayıcı gerekmez.
-import { ARENA, TRAIL, MATCH, createMatch, scoreRound, nextRound, matchTable, trailGap, countdown, trailLife, createArena, resetArena, stepArena, buildGrid, crashOf } from '../shared/arena.js';
+import { ARENA, TRAIL, MATCH, createMatch, scoreRound, nextRound, matchTable, trailGap, countdown, radiusAt, trailLife, createArena, resetArena, stepArena, buildGrid, crashOf } from '../shared/arena.js';
 import { defaultTuning } from '../shared/sim.js';
 
 const STEP = 1 / 60, cfg = defaultTuning();
@@ -111,6 +111,20 @@ const straight = { throttle: false, brake: false, steer: 0, drift: false, turbo:
   place(a, 0, 0, 0); place(b, 40, -40, 0);
   b.trail = [{ x: 2, z: 0, t: w.time, s: 0 }];
   check('yakındaki izin uzaklığı ölçülür', Math.abs(trailGap(w, a) - 2) < 0.01);
+}
+{
+  check('alan 30. saniyeye kadar tam, sonra en küçük boya kadar daralır', radiusAt(0) === ARENA.radius && radiusAt(ARENA.shrinkAfter) === ARENA.radius
+    && radiusAt(ARENA.shrinkAfter + 10) === ARENA.radius - 10 * ARENA.shrinkRate && radiusAt(1000) === ARENA.minRadius);
+  const w = pair(), [a, b] = w.cars;
+  run(w, countdown() + 0.05);
+  w.time = ARENA.shrinkAfter - 0.5;
+  place(a, -(ARENA.radius - 12), 0, 0); place(b, 0, 0, Math.PI / 2);
+  a.kart.speed = b.kart.speed = 0;
+  a.kart.stallTimer = b.kart.stallTimer = 99;       // yerlerinde dursunlar: yalnızca duvar yaklaşsın
+  run(w, 3, () => ({}), () => !!a.out);
+  check('daralmadan önce kenardaki araç güvende', w.time > ARENA.shrinkAfter);
+  run(w, 8, () => ({}), () => !!a.out);
+  check('kapanan duvar dışarıda kalanı eler', a.out?.by === 'wall' && !b.out);
 }
 {
   const rounds = 12, results = [];

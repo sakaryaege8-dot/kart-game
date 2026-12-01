@@ -138,6 +138,7 @@ export function createAudio() {
     },
     // bir izin dibinden geçiş
     near() { if (ctx) { burst(0.22, 2600, { vol: 0.2, to: 6500, type: 'bandpass', q: 3 }); tone(900, 0.14, { type: 'sine', vol: 0.09, to: 1700 }); } },
+    shrink() { if (ctx) { for (const delay of [0, 0.3, 0.6]) tone(330, 0.24, { type: 'sawtooth', vol: 0.12, to: 220, delay }); burst(1.2, 200, { vol: 0.25, to: 900 }); } },
     lastTwo() { if (ctx) for (const delay of [0, 0.18]) tone(587, 0.14, { type: 'square', vol: 0.13, to: 587, delay }); },
     // tur sonu: kazanınca yükselen, kaybedince alçalan kısa ezgi; maç sonu: fanfar
     roundEnd(won) { if (ctx) (won ? [523, 659, 784, 1047] : [392, 330, 262]).forEach((f, i) => tone(f, 0.22, { type: 'triangle', vol: 0.2, to: f, delay: 0.35 + i * 0.13 })); },

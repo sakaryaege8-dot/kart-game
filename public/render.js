@@ -116,6 +116,8 @@ function bandMesh(o1, o2, y, colorAt) {
 function buildArenaLevel() {
   RH = track.roadHalf;
   paintTheme(THEMES[track.theme]);
+  // önceki harita yokuşluysa zemin tepeli kalmasın (araçlar tepeciklerin içinde kayboluyordu)
+  if (ground.geometry !== flatGround) { ground.geometry.dispose(); ground.geometry = flatGround; }
   const decor = buildArena(level);
   const none = () => {};
   rollGumballs = rollSnowballs = runGeysers = dropRocks = bobSprings = tipDominoes = runBelts = runLasers = runJump = runTrain = runStorm = runTornadoes = none;
@@ -476,6 +478,7 @@ function render({ cars, me, alpha, dt, steer, maxSpeed, offset, items, arena = n
     if (isMe) mine = { pos, v };
   }
   trails.update(arena, tails);
+  if (arena) scenery.shrink(arena.time);
   arenaFx.update(dt, arena, tails, me);
   sky.position.set(camera.position.x, 0, camera.position.z);
   // zıplayan pist: yol yanıp söner
@@ -508,8 +511,8 @@ function render({ cars, me, alpha, dt, steer, maxSpeed, offset, items, arena = n
   const speedN = clamp(Math.abs(kart.speed) / maxSpeed, 0, 1.6);
   // süzülürken kamera geri ve yukarı çekilip manzarayı gösterir, inince yumuşakça döner
   cam.air = lerp(cam.air, kart.floaty && kart.jumpTime > 0 ? 1 : 0, 1 - Math.exp(-3.5 * dt));
-  const wide = track.arena ? 1 : 0;                // arenada izleri görebilmek için kamera geride ve yüksekte
-  const dist = mine.v.spec.camDist + speedN * 1.2 + cam.air * 4.5 + wide * 5, height = mine.v.spec.camHeight + cam.air * 2.2 + wide * 5.5;
+  const wide = track.arena ? 1 : 0;                // arenada geniş alan görünsün diye kamera iyice geride ve yüksekte
+  const dist = mine.v.spec.camDist + speedN * 1.2 + cam.air * 4.5 + wide * 10, height = mine.v.spec.camHeight + cam.air * 2.2 + wide * 12;
   // geriye bakış: tuş basılıyken kamera aracın önüne geçip arkayı gösterir; geçiş anında kaymadan atlar
   const viewYaw = cam.yaw + (lookBack ? Math.PI : 0);
   const reach = lookBack ? dist * 1.1 : dist, rise = lookBack ? height * 1.75 : height;   // arkayı aracın üstünden görsün
@@ -520,11 +523,11 @@ function render({ cars, me, alpha, dt, steer, maxSpeed, offset, items, arena = n
   camera.position.lerp(tmpV, 1 - Math.exp(-12 * dt));
   cam.shake = Math.max(0, cam.shake - dt * 2);
   if (cam.shake > 0) camera.position.add(tmpV.set((Math.random() - 0.5) * cam.shake, (Math.random() - 0.5) * cam.shake, 0));
-  const ahead = lookBack ? 11 : 4;                 // geriye bakarken kendi aracın ekranın altında kalır
+  const ahead = lookBack ? 11 : 4 + wide * 9;                 // geriye bakarken kendi aracın ekranın altında kalır
   lookV.set(x + Math.sin(viewYaw) * ahead, mine.v.spec.lookY + lift * 0.7, z + Math.cos(viewYaw) * ahead);
   lookV.y += hillAt(lookV.x, lookV.z);
   camera.lookAt(lookV);
-  const fov = 68 + speedN * 6 + kart.boostExtra * 18;
+  const fov = 68 + wide * 8 + speedN * 6 + kart.boostExtra * 18;
   if (Math.abs(camera.fov - fov) > 0.05) { camera.fov = lerp(camera.fov, fov, 1 - Math.exp(-6 * dt)); camera.updateProjectionMatrix(); }
 
   effects.update(dt, clamp(kart.boostExtra / 0.3, 0, 1));

@@ -1,6 +1,6 @@
 // İz Arenası'nın görünümü: zemin, ışıklı duvar, tribünler, aura izleri, araç halesi ve patlamalar. Yalnızca görünüm.
 import * as THREE from 'three';
-import { ARENA, TRAIL, trailLife } from '/shared/arena.js';
+import { ARENA, TRAIL, trailLife, radiusAt } from '/shared/arena.js';
 import { toon, addOutline } from './toon.js';
 
 const TAU = Math.PI * 2;
@@ -31,10 +31,32 @@ export function buildArena(level) {
     blocks.setMatrixAt(i, m.compose(new THREE.Vector3(Math.sin(a) * (R + 0.55), 0.8, Math.cos(a) * (R + 0.55)), q, one));
     blocks.setColorAt(i, c.set(i % 2 ? 0xff4f8b : 0xffd23f));
   }
-  level.add(blocks);
+  // duvar ve üstündeki halka birlikte daralır
+  const wall = new THREE.Group();
+  wall.add(blocks); level.add(wall);
   const ring = new THREE.Mesh(new THREE.TorusGeometry(R + 0.55, 0.22, 8, 240), new THREE.MeshBasicMaterial({ color: 0x6ff4ff }));
   ring.rotation.x = Math.PI / 2; ring.position.y = 1.85;
-  level.add(ring);
+  wall.add(ring);
+  // daralınca duvarın dışında kalan zemin kızarır
+  const SEGMENTS = 128;
+  const danger = new THREE.Mesh(new THREE.RingGeometry(1, 2, SEGMENTS),
+    new THREE.MeshBasicMaterial({ color: 0xff2f55, transparent: true, opacity: 0.35, depthWrite: false, side: THREE.DoubleSide }));
+  danger.rotation.x = -Math.PI / 2; danger.position.y = 0.03; danger.visible = false; danger.frustumCulled = false;
+  level.add(danger);
+  let radius = R;
+  function setRadius(next) {
+    if (next === radius) return;
+    radius = next;
+    wall.scale.set((next + 0.55) / (R + 0.55), 1, (next + 0.55) / (R + 0.55));
+    danger.visible = next < R;
+    const at = danger.geometry.attributes.position;
+    for (let i = 0; i <= SEGMENTS; i++) {
+      const a = i / SEGMENTS * TAU;
+      at.setXY(i, Math.cos(a) * next, Math.sin(a) * next);
+      at.setXY(SEGMENTS + 1 + i, Math.cos(a) * (R + 0.5), Math.sin(a) * (R + 0.5));
+    }
+    at.needsUpdate = true;
+  }
   // dışarıda ışık direkleri: dönerken yön duygusu verir
   for (let i = 0; i < 18; i++) {
     const a = i / 18 * TAU, x = Math.sin(a) * (R + 7), z = Math.cos(a) * (R + 7);
@@ -46,7 +68,7 @@ export function buildArena(level) {
   }
   const animate = [buildStands(level, R), buildArches(level, R), buildBeams(level, R), buildCrystals(level, R)];
   buildStars(level);
-  return { update(dt) { for (const run of animate) run(dt); } };
+  return { update(dt) { for (const run of animate) run(dt); }, shrink(time) { setRadius(radiusAt(time)); } };
 }
 
 // sabit tohumlu rastgelelik: arena her açılışta aynı görünür

@@ -7,6 +7,9 @@ import {
 
 const ARENA = {
   radius: 160,
+  shrinkAfter: 30,         // tur bu saniyeye gelince duvar içeri doğru kapanmaya başlar
+  shrinkRate: 2,           // saniyede bu kadar birim
+  minRadius: 35,
   startRadius: 125,         // araçlar bu halkada, hep aynı yöne kırık dizilir (ilk anda kimse kafa kafaya gelmez)
   startTurn: 1.25,         // merkeze bakıştan sapma (radyan)
   barRefill: 0.06,         // turbo barı drift yapmadan da yavaşça dolar
@@ -21,6 +24,8 @@ const TRAIL = {
 };
 // tur başından izlerin başladığı ana kadar geçen süre ("HAZIR" + 3-2-1)
 const countdown = () => START.readySec + goTime();
+// duvarın o anki yarıçapı: yalnızca tur saatine bağlı (sunucu, istemci tahmini ve görünüm aynısını hesaplar)
+const radiusAt = time => clamp(ARENA.radius - Math.max(0, time - ARENA.shrinkAfter) * ARENA.shrinkRate, ARENA.minRadius, ARENA.radius);
 const trailLife = time => clamp(TRAIL.life + TRAIL.grow * Math.max(0, time), TRAIL.life, TRAIL.maxLife);
 
 // stepKart'ın beklediği pist: kenarı, tuzağı, bölümü olmayan düz zemin
@@ -98,7 +103,7 @@ function trailGap(world, car) {
 // aracın o anki konumunda neye çarptığı: { by: 'wall' | araba numarası } ya da null
 function crashOf(world, car) {
   const k = car.kart, v = vehicleOf(k.vehicle);
-  if (Math.hypot(k.x, k.z) > ARENA.radius - v.wallRadius) return { by: 'wall' };
+  if (Math.hypot(k.x, k.z) > radiusAt(world.time) - v.wallRadius) return { by: 'wall' };
   const reach = v.wallRadius * TRAIL.body, nose = v.radius * 0.8;
   for (const ahead of [0, nose]) {
     const owner = trailAt(world, car, k.x + Math.sin(k.heading) * ahead, k.z + Math.cos(k.heading) * ahead, reach);
@@ -142,7 +147,7 @@ function probe(world, car, from, steer, speed, cfg, length) {
     heading += turn * step / speed;
     x += Math.sin(heading) * step; z += Math.cos(heading) * step;
     gone += step;
-    if (Math.hypot(x, z) > ARENA.radius - v.wallRadius - 0.8) return { free: d - step, end: null };
+    if (Math.hypot(x, z) > radiusAt(world.time + gone / speed) - v.wallRadius - 0.8) return { free: d - step, end: null };
     if (gone > 2 && (trailAt(world, car, x, z, margin) !== null || crossesRival(world, car, x, z, gone / speed))) return { free: d - step, end: null };
   }
   return { free: length, end: { x, z, heading, gone } };
@@ -170,7 +175,7 @@ function arenaBotInput(world, car, cfg, dt) {
       bot.goalX = rival.kart.x + Math.sin(rival.kart.heading) * 18;
       bot.goalZ = rival.kart.z + Math.cos(rival.kart.heading) * 18;
     } else {
-      const a = random(world) * TAU, r = (0.25 + 0.6 * random(world)) * ARENA.radius;     // ortaya yığılmasınlar
+      const a = random(world) * TAU, r = (0.25 + 0.6 * random(world)) * radiusAt(world.time + 2);     // ortaya yığılmasınlar
       bot.goalX = Math.sin(a) * r; bot.goalZ = Math.cos(a) * r;
     }
     bot.goalWait = 0.8 + random(world) * 1.6;
@@ -195,9 +200,9 @@ function arenaBotInput(world, car, cfg, dt) {
 }
 
 // tur bitince kazanan yavaşlayıp durur, duvarın dışına da çıkmaz
-function coastToStop(k, dt) {
+function coastToStop(k, radius, dt) {
   Object.assign(k, { speed: k.speed * Math.exp(-3 * dt), boostExtra: 0, bigActive: false, drifting: false });
-  const d = Math.hypot(k.x, k.z), limit = ARENA.radius - vehicleOf(k.vehicle).wallRadius;
+  const d = Math.hypot(k.x, k.z), limit = radius - vehicleOf(k.vehicle).wallRadius;
   if (d > limit) { k.x *= limit / d; k.z *= limit / d; k.speed = 0; }
 }
 
@@ -270,7 +275,7 @@ function moveArena(world, inputOf, dt, cfg, events) {
     car.bits = encodeInput(input);
     const x = car.kart.x, z = car.kart.z;
     for (const e of stepKart(car.kart, world.over ? NEUTRAL_INPUT : input, dt, world.track, cfg)) events.push({ ...e, car: car.id });
-    if (world.over) coastToStop(car.kart, dt);
+    if (world.over) coastToStop(car.kart, radiusAt(world.time), dt);
     car.dist += Math.hypot(car.kart.x - x, car.kart.z - z);
     if (going && !car.kart.bigActive) car.kart.bar = Math.min(1, car.kart.bar + ARENA.barRefill * dt);
   }
@@ -318,4 +323,4 @@ function stepArena(world, inputs, dt, cfg) {
   return events;
 }
 
-export { ARENA, TRAIL, MATCH, createMatch, scoreRound, nextRound, matchTable, trailGap, countdown, trailLife, createArenaTrack, createArena, createArenaFromRoster, arenaTakeover, moveArena, resetArena, stepArena, crashOf, buildGrid };
+export { ARENA, TRAIL, MATCH, createMatch, scoreRound, nextRound, matchTable, trailGap, countdown, radiusAt, trailLife, createArenaTrack, createArena, createArenaFromRoster, arenaTakeover, moveArena, resetArena, stepArena, crashOf, buildGrid };
