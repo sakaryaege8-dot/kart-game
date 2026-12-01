@@ -23,7 +23,7 @@
   canvas#c { display: block; width: 100vw; height: 100vh; }
 
   /* ---- ortak parçalar ---- */
-  #panel, #help, #gauge, #raceBox, #rank, #itemSlot, #card, .box {
+  #panel, #help, #gauge, #raceBox, #rank, #arenaBox, #arenaScore, #itemSlot, #card, .box {
     background: var(--paper); border: var(--edge); border-radius: 18px; box-shadow: var(--lift);
   }
   button {
@@ -118,6 +118,30 @@
   #raceBox { padding: 8px 14px 10px; font-variant-numeric: tabular-nums; }
   #raceBox div { display: flex; justify-content: space-between; align-items: baseline; font-size: 14px; }
   #raceBox span { color: var(--muted); }
+  /* İz Arenası: sıra ve tur yerine kalan araç ve süre */
+  #arenaBox { position: fixed; left: 16px; bottom: 16px; min-width: 172px; padding: 4px 18px 10px; font-variant-numeric: tabular-nums; }
+  #arenaBox .pos { display: flex; align-items: baseline; gap: 2px; line-height: 1.05; }
+  #leftNo { font-size: 72px; font-weight: 700; }
+  #leftTotal { font-size: 24px; font-weight: 600; color: var(--muted); }
+  #arenaBox .lap { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; font-size: 18px; font-weight: 600; border-top: 2px dashed var(--line); padding-top: 4px; }
+  /* maç sırasındaki skor listesi: küçük haritanın altında */
+  #arenaScore { padding: 6px 12px 8px; }
+  #arenaScore > b { display: flex; justify-content: space-between; align-items: baseline; font-size: 15px; }
+  #arenaScore small { color: var(--muted); font-size: 11px; font-weight: 600; }
+  #arenaScore ol { list-style: none; margin: 4px 0 0; padding: 0; }
+  #arenaScore li { display: flex; align-items: center; gap: 7px; padding: 1px 5px; border-radius: 7px; font-size: 13px; font-weight: 600; line-height: 1.45; }
+  #arenaScore li i { flex: none; width: 11px; height: 11px; border: 1.5px solid var(--ink); border-radius: 4px; background: var(--car); }
+  #arenaScore .who { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #arenaScore li.me { background: var(--sky); }
+  #arenaScore li.watched { outline: 2px solid var(--ink); }
+  #arenaScore li.gone .who { color: var(--muted); text-decoration: line-through; }
+  #arenaScore li.gone i { opacity: .35; }
+  .pips { display: inline-flex; gap: 3px; vertical-align: -1px; }
+  .pips u { width: 11px; height: 11px; border: 1.5px solid var(--ink); border-radius: 50%; background: #fff; }
+  .pips u.on { background: var(--yellow); }
+  #podium[hidden] { display: none; }
+  body:not(.arena) #arenaScore, body:not(.arena) #arenaBox, body.arena #rank, body.arena #raceBox, body.arena #draftRow { display: none; }
+
   /* küçük harita koyu zeminde kalır: açık renkli pist çizgisi okunur */
   #mapBox { background: rgba(27, 31, 58, .84); border: var(--edge); border-radius: 18px; box-shadow: var(--lift); padding: 6px; }
   #map { display: block; width: 100%; height: auto; }
@@ -181,6 +205,7 @@
   #card #standTable[hidden] { display: none; }
   #card.champion h2 { font-size: 34px; color: #9a4b00; }
   #cupTable td small { margin-left: 6px; color: var(--red); }
+  #cupTable td small.veh { color: var(--muted); }
   #cupTable tr.gone td { color: var(--muted); }
   #cupTable tr.gone i { opacity: .35; }
   #cupTable tr.fresh td { background: #ffd0d6; color: var(--red); font-weight: 700; }
@@ -243,6 +268,8 @@
   .actions .join { flex: 1.3; margin: 0; }
   .actions .join input { min-width: 0; padding-left: 4px; padding-right: 4px; letter-spacing: .12em; }
   .actions .solo button { width: 100%; min-height: 48px; }
+  .soloBtns { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .actions .soloBtns button { line-height: 1.2; font-size: 14px; }
   .actions .online > button, .actions .join > * { min-height: 48px; }
   .menubox .opt { margin-top: 6px; }
   /* davet linkiyle gelindiğinde */
@@ -255,7 +282,7 @@
   .lobbybox .cols { grid-template-columns: 320px 1fr; }
   #codeRow { display: flex; flex-direction: column; align-items: stretch; gap: 8px; margin-bottom: 10px; text-align: center; }
   #roomCode { padding: 0 0 0 .22em; font-size: 46px; line-height: 1.3; font-weight: 700; letter-spacing: .22em; background: var(--yellow); border: var(--edge); border-radius: 14px; user-select: all; }
-  #formats { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; margin: 0 0 8px; }
+  #formats { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; margin: 0 0 8px; }
   .box #formats button { padding: 5px 4px; font-size: 14px; }
   .box #formats button[aria-pressed="true"] { background: var(--yellow); opacity: 1; }
   #mapNote { font-size: 12px; font-weight: 400; color: var(--muted); }
@@ -294,14 +321,14 @@
     .menubox.invited .or { display: none; }
   }
 
-  body:not(.ingame) #itemSlot, body:not(.ingame) #panel, body:not(.ingame) #side, body:not(.ingame) #rank, body:not(.ingame) #gauge, body:not(.ingame) #help { display: none; }
+  body:not(.ingame) #itemSlot, body:not(.ingame) #panel, body:not(.ingame) #side, body:not(.ingame) #rank, body:not(.ingame) #arenaBox, body:not(.ingame) #gauge, body:not(.ingame) #help { display: none; }
 
   @media (max-width: 640px) {
     #panel { width: calc(100vw - 32px); }
     #panel.collapsed { width: auto; }
     #help { display: none; }
     #gauge { transform: scale(.75); transform-origin: bottom right; }
-    #rank { transform: scale(.75); transform-origin: bottom left; }
+    #rank, #arenaBox { transform: scale(.75); transform-origin: bottom left; }
     #side { width: 130px; }
   }
   @media (prefers-reduced-motion: reduce) {
@@ -343,6 +370,7 @@
     <div><span>En iyi tur</span><b id="bestTime">–</b></div>
   </div>
   <div id="mapBox"><canvas id="map" width="376" height="320"></canvas></div>
+  <div id="arenaScore"></div>
   <div id="perf"><span>FPS <b id="fpsNo">–</b></span><span id="pingRow" hidden>Ping <b id="pingNo">–</b></span><span id="gapRow" hidden>Takılma <b id="gapNo">–</b></span></div>
 </div>
 
@@ -386,7 +414,7 @@
         </div>
       </div>
       <div class="solo">
-        <button id="soloBtn">Tek başına (botlarla antrenman)</button>
+        <div class="soloBtns"><button id="soloBtn">Tek başına antrenman</button><button id="arenaBtn">İz Arenası (deneme)</button></div>
         <label class="opt"><input type="checkbox" id="soloItemsBox" checked> Tek başına modda eşyalar açık</label>
       </div>
     </div>
@@ -408,7 +436,7 @@
         <div class="vehicles" role="group" aria-label="Araç seçimi"></div>
         <h2>Yarış tipi</h2>
         <div id="formats" role="group" aria-label="Yarış tipi">
-          <button type="button" data-format="1">Tek yarış</button><button type="button" data-format="3">3 yarış</button><button type="button" data-format="5">5 yarış</button><button type="button" data-format="7">7 yarış</button><button type="button" data-format="ko">Eleme</button>
+          <button type="button" data-format="1">Tek yarış</button><button type="button" data-format="3">3 yarış</button><button type="button" data-format="5">5 yarış</button><button type="button" data-format="7">7 yarış</button><button type="button" data-format="ko">Eleme</button><button type="button" data-format="arena">İz Arenası</button>
         </div>
         <h2>Harita <small id="mapNote" hidden>rastgele ve tekrarsız gelir</small></h2>
         <div class="maps" role="group" aria-label="Harita seçimi"></div>
@@ -435,6 +463,11 @@
 <div id="rank">
   <div class="pos"><b id="posNo">–</b><span id="posTotal"></span></div>
   <div class="lap"><span>Tur</span><b id="lapNo">1/3</b></div>
+</div>
+
+<div id="arenaBox">
+  <div class="pos"><b id="leftNo">–</b><span id="leftTotal"></span></div>
+  <div class="lap"><span>Süre</span><b id="arenaTime">0:00</b></div>
 </div>
 
 <div id="gauge">

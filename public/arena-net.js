@@ -1,0 +1,164 @@
+// İz Arenası online oturumu. Bütün araçlar kendi araban kadar "ileride" tahmin edilir (diğerleri son
+// tuşlarıyla yürütülür): izler ekranda sunucunun hüküm verdiği yerde görünsün. Kimin elendiğine yalnızca sunucu karar verir.
+// DOM kullanmaz; testlerde Node'da da çalışır.
+import { defaultTuning, encodeInput, decodeInput, angDiff, clamp, goTime, NEUTRAL_INPUT } from '../shared/sim.js';
+import { createArenaFromRoster, moveArena, trailLife } from '../shared/arena.js';
+
+const STEP = 1 / 60;
+const TARGET_MARGIN = 5;      // girdilerimiz sunucunun bu kadar tick önünde varsın
+const WATCH_LEAD = 4;         // izleyen, son paketin bu kadar ilerisini gösterir
+const SNAP_DISTANCE = 6;      // bundan büyük düzeltme yumuşatılmaz
+const WATCH_DELAY = 1.4;      // elenince kamera bu kadar sonra sağ kalan bir araca geçer
+export const RESULT_DELAY = 2.2;  // tur bitince kazanan yazısı bu kadar görünür, sonra puan tablosu açılır
+
+// elenen (ya da arabası olmayan) oyuncunun izlediği araç. mine: kendi araban ya da null
+export function createWatcher(world, mine, onSwitch) {
+  let watched = null, gone = 0;
+  const alive = () => world.cars.filter(c => !c.out);
+  const show = car => { watched = car; onSwitch?.(); };
+  return {
+    get watched() { return watched; },
+    reset() { watched = null; gone = 0; },
+    next(direction) {
+      const list = alive();
+      if (list.length) show(list[(list.indexOf(watched) + direction + list.length) % list.length]);
+    },
+    update(dt) {
+      if (mine && !mine.out) { watched = null; gone = 0; return; }
+      gone += dt;
+      // izlenen araç da elenirse kısa süre sonra sıradakine geçilir
+      const lost = watched ? watched.out && world.time - watched.out.time > WATCH_DELAY : !mine || gone > WATCH_DELAY;
+      if (lost && alive().length) show(alive()[0]);
+    },
+  };
+}
+
+export function createOnlineArenaSession({ start, rtt, send, onCorrection, onSwitch }) {
+  const cfg = defaultTuning();
+  const world = createArenaFromRoster(start.roster, 1);
+  const mine = start.spectate || start.carId === null ? null : world.cars[start.carId];
+  const names = new Map(start.roster.filter(r => r.human).map(r => [r.id, r.name]));
+  for (const car of world.cars) Object.assign(car, { held: 0, offset: { x: 0, z: 0, heading: 0 }, confirmed: [] });
+  const watcher = createWatcher(world, mine, onSwitch);
+  const history = new Map();               // tick → girdi
+  let pendingEvents = [], latest = null;
+  let tick = start.tick, acc = 0, margin = TARGET_MARGIN, jumpCooldown = 0, bits = 0;
+  let catchUp = mine ? Math.min(90, Math.ceil(rtt * 60) + TARGET_MARGIN) : 0;
+  const stats = { snaps: 0, corrections: 0, maxCorrection: 0, totalCorrection: 0, hardSnaps: 0, otherSnaps: 0, otherMax: 0, otherTotal: 0, jumps: 0 };
+
+  // bir adım ilerlet: kendi araban girdinle, diğerleri son bilinen tuşlarıyla
+  function advance(t, events) {
+    const inputOf = car => car === mine ? decodeInput(history.get(t) ?? bits) : car.held ? decodeInput(car.held) : NEUTRAL_INPUT;
+    moveArena(world, inputOf, STEP, cfg, events);
+  }
+
+  function predict(input, events) {
+    tick++;
+    if (mine) { history.set(tick, input); send([start.raceId, tick, input]); }
+    const found = [];
+    advance(tick, found);
+    // yalnızca kendi arabanın sürüş olayları tahminden gelir
+    for (const e of found) if (mine && e.car === mine.id && e.type !== 'bump') events.push(e);
+  }
+
+  // sunucu durumuna dön, aradaki tickleri yeniden oynat, farkı yumuşat
+  function reconcile(snap) {
+    const old = world.cars.map(c => ({ x: c.kart.x, z: c.kart.z, heading: c.kart.heading, moveDir: c.kart.moveDir }));
+    const first = !latest;
+    latest = snap;
+    const life = trailLife(snap.time);
+    Object.assign(world, { time: snap.time, over: snap.over, winner: snap.winner });
+    world.cars.forEach((car, i) => {
+      const data = snap.cars[i];
+      Object.assign(car.kart, data.k);
+      Object.assign(car, { dist: data.d, held: data.i, out: data.o });
+      if (snap.full) car.confirmed = [];
+      const newest = car.confirmed.length ? car.confirmed[car.confirmed.length - 1].t : -Infinity;
+      for (const [x, z, s, t] of snap.tr[i]) if (t > newest) car.confirmed.push({ x, z, s, t });
+      let expired = 0;
+      while (expired < car.confirmed.length && snap.time - car.confirmed[expired].t > life) expired++;
+      if (expired) car.confirmed.splice(0, expired);
+      car.trail = car.confirmed.slice();
+    });
+    if (tick < snap.t) tick = snap.t;
+    else for (let t = snap.t + 1; t <= tick; t++) advance(t, []);
+    stats.snaps++;
+    for (const [i, car] of world.cars.entries()) {
+      const k = car.kart, o = car.offset, before = old[i];
+      const dx = before.x - k.x, dz = before.z - k.z, dh = angDiff(before.heading, k.heading), dist = Math.hypot(dx, dz);
+      if (first || car.out || dist > SNAP_DISTANCE) {
+        o.x = o.z = o.heading = 0;
+        if (!first && !car.out && car === mine) stats.hardSnaps++;
+      } else { o.x += dx; o.z += dz; o.heading += dh; }
+      if (!first && !car.out) {
+        if (car === mine) {
+          if (dist > 0.01) { stats.corrections++; stats.totalCorrection += dist; stats.maxCorrection = Math.max(stats.maxCorrection, dist); }
+        } else { stats.otherSnaps++; stats.otherTotal += dist; stats.otherMax = Math.max(stats.otherMax, dist); }
+      }
+      onCorrection?.(car.id, -dx, -dz, -dh, angDiff(k.moveDir, before.moveDir));
+    }
+    for (const t of history.keys()) if (t < snap.t - 5) history.delete(t);
+  }
+
+  return {
+    online: true, arena: true, world, mine, cfg, stats, offset: null, endedAt: null, overFor: 0,
+    raceId: start.raceId,
+    ended: false,
+    get running() { return this.overFor < RESULT_DELAY; },
+    get me() { return watcher.watched || mine || world.cars[0]; },
+    get spectator() { return !!watcher.watched; },
+    watchNext(direction) { watcher.next(direction); },
+    get tick() { return tick; },
+    get margin() { return margin; },
+    get alpha() { return this.ended ? 1 : clamp(acc / STEP, 0, 1); },
+    order: () => world.cars,
+    raceTime: () => Math.max(0, world.time),
+    clock: () => (mine || world.cars[0]).kart.startClock - goTime(),
+
+    onSnapshot(snap) {
+      if (snap.r !== start.raceId) return;
+      if (snap.m !== null) margin = snap.m;
+      snap.cars.forEach((data, i) => {
+        const car = world.cars[i];
+        if (data.b && car.human) { car.human = false; car.name += ' (bot)'; }
+        else if (!data.b && !car.human && names.has(i)) { car.human = true; car.name = names.get(i); }
+      });
+      reconcile(snap);
+      for (const e of snap.ev) {
+        const ours = mine && (e.car === mine.id || e.other === mine.id);
+        if (e.type === 'out' || e.type === 'arenaOver' || (e.type === 'bump' && ours)) pendingEvents.push(e);
+      }
+    },
+
+    end() { this.ended = true; for (const car of world.cars) car.offset.x = car.offset.z = car.offset.heading = 0; },
+
+    update(dt, input, beforeStep) {
+      const events = pendingEvents; pendingEvents = [];
+      if (world.over || this.ended) this.overFor += dt;
+      watcher.update(dt);
+      if (this.ended) { beforeStep?.(world.cars); return events; }
+      bits = encodeInput(input);
+      let rate = 1;
+      if (mine) {
+        // saat ayarı: geride kaldıysak ileri atla, çok öndeysek yavaşla
+        jumpCooldown = Math.max(0, jumpCooldown - dt);
+        if (latest && margin < -3 && jumpCooldown === 0) {
+          catchUp = Math.min(90, TARGET_MARGIN - margin);
+          jumpCooldown = 0.5 + rtt * 2;
+          stats.jumps++;
+        }
+        if (latest) rate = 1 + clamp((TARGET_MARGIN - margin) * 0.01, -0.08, 0.08);
+        while (catchUp > 0) { beforeStep?.(world.cars); predict(bits, events); catchUp--; }
+      } else if (latest) {
+        const behind = latest.t + WATCH_LEAD - tick;
+        if (Math.abs(behind) > 30) tick = latest.t + WATCH_LEAD;
+        else rate = 1 + clamp(behind * 0.02, -0.2, 0.2);
+      }
+      acc = Math.min(acc + dt * rate, STEP * 20);
+      while (acc >= STEP) { beforeStep?.(world.cars); predict(bits, events); acc -= STEP; }
+      const decay = Math.exp(-10 * dt);
+      for (const car of world.cars) { car.offset.x *= decay; car.offset.z *= decay; car.offset.heading *= decay; }
+      return events;
+    },
+  };
+}

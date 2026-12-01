@@ -18,6 +18,8 @@ import { createGroundGeometry, drapeLevel, tiltAt } from './hills.js';
 import { buildRailway, atCrossing } from './train.js';
 import { buildStorm } from './storm.js';
 import { buildTornadoes } from './tornado.js';
+import { buildArena, createTrails, createArenaFx } from './arena-view.js';
+import { TRAIL } from '/shared/arena.js';
 
 export function createRenderer(canvas, initialTrack) {
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
@@ -110,7 +112,21 @@ function bandMesh(o1, o2, y, colorAt) {
   return m;
 }
 
+// İz Arenası'nda pist yoktur: yarışa özgü hareketli süslerin hepsi boş kalır
+function buildArenaLevel() {
+  RH = track.roadHalf;
+  paintTheme(THEMES[track.theme]);
+  const decor = buildArena(level);
+  const none = () => {};
+  rollGumballs = rollSnowballs = runGeysers = dropRocks = bobSprings = tipDominoes = runBelts = runLasers = runJump = runTrain = runStorm = runTornadoes = none;
+  roadSurface = { emissive: new THREE.Color() };
+  scenery = decor;
+  padTexture = { offset: { y: 0 } };
+  snowfall = null; dustColor = undefined;
+}
+
 function buildLevel() {
+if (track.arena) { buildArenaLevel(); return; }
 const WD = track.wallDist;
 RH = track.roadHalf;
 const theme = THEMES[track.theme];
@@ -256,6 +272,9 @@ const tmpV = new THREE.Vector3(), lookV = new THREE.Vector3();
 let views = new Map(); // arabaId → görünüm
 const itemsView = createItemsView(scene, hillAt);
 const ghosts = createGhosts(scene, hillAt);
+const trails = createTrails(scene);
+const arenaFx = createArenaFx(scene);
+const tails = new Map();
 
 function disposeView(v) {
   scene.remove(v.root);
@@ -295,6 +314,8 @@ function setCars(cars, meId) {
   }));
   effects.reset();
   ghosts.reset();
+  trails.clear();
+  arenaFx.clear();
   cam.inited = false; cam.shake = 0;
   itemsView.reset();
 }
@@ -431,8 +452,9 @@ function emitDriving(v, kart, x, z, dt, drifting, boosting) {
 
 
 // me: takip edilen araba; offset yalnızca o araba için
-function render({ cars, me, alpha, dt, steer, maxSpeed, offset, items, lookBack = false }) {
+function render({ cars, me, alpha, dt, steer, maxSpeed, offset, items, arena = null, lookBack = false }) {
   let mine = null;
+  tails.clear();
   for (const car of cars) {
     const v = views.get(car.id);
     if (!v) continue;
@@ -442,14 +464,19 @@ function render({ cars, me, alpha, dt, steer, maxSpeed, offset, items, lookBack 
       snapshotCar(v, car.kart);
       if (isMe) cam.inited = false;
     }
-    const pos = renderKart(v, car.kart, isMe ? steer : 0, alpha, dt, isMe ? offset : null);
+    // online arenada her aracın kendi ağ düzeltmesi vardır
+    const pos = renderKart(v, car.kart, isMe ? steer : 0, alpha, dt, car.offset || (isMe ? offset : null));
+    v.root.visible = !car.out;                       // arenada elenen araç ortadan kalkar
+    if (arena) tails.set(car.id, { x: pos.x - Math.sin(pos.heading) * TRAIL.tail, z: pos.z - Math.cos(pos.heading) * TRAIL.tail, cx: pos.x, cz: pos.z });
     // isim etiketi yalnızca diğer gerçek oyuncularda (botlarda ve kendi arabanda yok)
-    const named = car.human && !isMe;
+    const named = car.human && !isMe && !car.out;
     if (named && !v.tag) { v.tag = createNameTag(car.name, car.color); scene.add(v.tag.sprite); }
     if (v.tag) v.tag.sprite.visible = false;
     if (named) v.tagAt = { x: pos.x, y: pos.base + pos.y, z: pos.z };
     if (isMe) mine = { pos, v };
   }
+  trails.update(arena, tails);
+  arenaFx.update(dt, arena, tails, me);
   sky.position.set(camera.position.x, 0, camera.position.z);
   // zıplayan pist: yol yanıp söner
   const springy = cars.some(c => c.kart.bounceTimer > 0);
@@ -471,7 +498,7 @@ function render({ cars, me, alpha, dt, steer, maxSpeed, offset, items, lookBack 
 
   const kart = me.kart, { x, z, heading } = mine.pos, prev = mine.v.prev;
   const lift = Math.max(0, mine.pos.y);            // kamera zıplamayı yumuşakça izler, düşerken aşağı inmez
-  const moveDir = prev.moveDir + angDiff(kart.moveDir, prev.moveDir) * alpha + (offset ? offset.heading : 0);
+  const moveDir = prev.moveDir + angDiff(kart.moveDir, prev.moveDir) * alpha + ((me.offset || offset)?.heading || 0);
 
   // kamera: hareket yönünü izler, drift'te araba yandan biraz görünsün
   const reversing = kart.speed < -0.5;
@@ -481,7 +508,8 @@ function render({ cars, me, alpha, dt, steer, maxSpeed, offset, items, lookBack 
   const speedN = clamp(Math.abs(kart.speed) / maxSpeed, 0, 1.6);
   // süzülürken kamera geri ve yukarı çekilip manzarayı gösterir, inince yumuşakça döner
   cam.air = lerp(cam.air, kart.floaty && kart.jumpTime > 0 ? 1 : 0, 1 - Math.exp(-3.5 * dt));
-  const dist = mine.v.spec.camDist + speedN * 1.2 + cam.air * 4.5, height = mine.v.spec.camHeight + cam.air * 2.2;
+  const wide = track.arena ? 1 : 0;                // arenada izleri görebilmek için kamera geride ve yüksekte
+  const dist = mine.v.spec.camDist + speedN * 1.2 + cam.air * 4.5 + wide * 5, height = mine.v.spec.camHeight + cam.air * 2.2 + wide * 5.5;
   // geriye bakış: tuş basılıyken kamera aracın önüne geçip arkayı gösterir; geçiş anında kaymadan atlar
   const viewYaw = cam.yaw + (lookBack ? Math.PI : 0);
   const reach = lookBack ? dist * 1.1 : dist, rise = lookBack ? height * 1.75 : height;   // arkayı aracın üstünden görsün
@@ -510,7 +538,7 @@ function render({ cars, me, alpha, dt, steer, maxSpeed, offset, items, lookBack 
   // kamera yerleştikten sonra: uzaklığa göre solan etiketler
   for (const car of cars) {
     const v = views.get(car.id);
-    if (v?.tag && car.human && car !== me) v.tag.place(v.tagAt, v.spec.tagY * v.scale, camera);
+    if (v?.tag && car.human && car !== me && !car.out) v.tag.place(v.tagAt, v.spec.tagY * v.scale, camera);
   }
 
   renderer.render(scene, camera);
@@ -562,6 +590,14 @@ return {
   snowBurst(carId) {
     const v = views.get(carId);
     if (v) effects.splash(v.root.position.x, v.root.position.z, 0xf4f9ff);
+  },
+  outBurst(carId, color) {                         // arenada elenen araç kendi renginde patlar
+    const v = views.get(carId);
+    if (!v) return;
+    const { x, z } = v.root.position;
+    arenaFx.burst(x, z, color);
+    effects.splash(x, z, color);
+    spawnSmoke(v, 14, true);
   },
   smokeBurst(carId, count) { const v = views.get(carId); if (v) spawnSmoke(v, count, true); },
   shake(amount) { cam.shake = Math.max(cam.shake, amount); },

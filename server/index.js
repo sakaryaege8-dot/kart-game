@@ -13,10 +13,13 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 function delayLine(lag, jitter) {
   if (!lag && !jitter) return fn => fn();
   let last = 0;
+  const queue = [];
   return fn => {
     const now = Date.now();
     last = Math.max(last, now + lag + Math.random() * jitter);
-    setTimeout(fn, last - now);
+    queue.push(fn);
+    // zamanlayıcılar aynı ana denk gelince ters sırada çalışabilir: her biri sıradakini teslim eder
+    setTimeout(() => queue.shift()(), last - now);
   };
 }
 

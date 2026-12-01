@@ -127,8 +127,29 @@ export function createAudio() {
     bell(near) { if (ctx) { tone(988, 0.22, { type: 'triangle', vol: 0.16 * near }); tone(1976, 0.12, { vol: 0.07 * near }); } },
     horn(near) { if (ctx) for (const delay of [0, 0.55]) for (const f of [233, 294, 370]) tone(f, 0.45, { type: 'sawtooth', vol: 0.07 * near, delay }); },
     go() { tone(880, 0.5, { vol: 0.25 }); },
+    /* ---------- İz Arenası ---------- */
+    // arkadaki nabız: beat sırayla artar; tension 0 (kalabalık) … 1 (son iki)
+    pulse(beat, tension) {
+      if (!ctx) return;
+      const bass = [55, 55, 65.4, 55, 73.4, 55, 65.4, 49][beat % 8];
+      tone(bass, 0.22, { type: 'triangle', vol: 0.09 + tension * 0.05, to: bass * 0.96 });
+      if (beat % 2) burst(0.05, 7000, { vol: 0.025 + tension * 0.035, to: 5000, type: 'highpass' });
+      if (tension > 0.6 && beat % 4 === 0) tone(bass * 8, 0.12, { type: 'square', vol: 0.025, to: bass * 8 });
+    },
+    // bir izin dibinden geçiş
+    near() { if (ctx) { burst(0.22, 2600, { vol: 0.2, to: 6500, type: 'bandpass', q: 3 }); tone(900, 0.14, { type: 'sine', vol: 0.09, to: 1700 }); } },
+    lastTwo() { if (ctx) for (const delay of [0, 0.18]) tone(587, 0.14, { type: 'square', vol: 0.13, to: 587, delay }); },
+    // tur sonu: kazanınca yükselen, kaybedince alçalan kısa ezgi; maç sonu: fanfar
+    roundEnd(won) { if (ctx) (won ? [523, 659, 784, 1047] : [392, 330, 262]).forEach((f, i) => tone(f, 0.22, { type: 'triangle', vol: 0.2, to: f, delay: 0.35 + i * 0.13 })); },
+    fanfare() { if (ctx) [[523, 0], [523, 0.16], [523, 0.32], [698, 0.48], [880, 0.75], [1047, 0.95]].forEach(([f, delay], i) => tone(f, i === 5 ? 0.8 : 0.2, { type: 'square', vol: 0.12, to: f, delay })); },
     onEvent(ev, mine) {
       if (!ctx) return;
+      if (ev.type === 'out') {                       // arenada elenme: patlama + elektrik boşalması
+        burst(0.7, 2400, { vol: mine ? 0.65 : 0.25, to: 70 }); tone(640, 0.5, { type: 'sawtooth', vol: mine ? 0.24 : 0.09, to: 45 });
+        tone(95, 0.55, { type: 'sine', vol: mine ? 0.4 : 0.14, to: 28 });
+        [2200, 1400, 1900].forEach((f, i) => tone(f, 0.05, { type: 'square', vol: mine ? 0.1 : 0.04, to: f * 0.6, delay: 0.05 + i * 0.07 }));
+        return;
+      }
       if (ev.type === 'itemUse' && ev.item === 'lightning') [1200, 900, 1400].forEach((f, i) => tone(f, 0.12, { type: 'sawtooth', vol: 0.14, delay: i * 0.1, to: f * 0.7 }));
       if (ev.type === 'itemBoom' && mine) { burst(0.5, 900, { vol: 0.45, to: 70 }); tone(120, 0.4, { type: 'sine', vol: 0.3, to: 30 }); }
       if (mine) {

@@ -1,8 +1,9 @@
 // Seri yarışlar. Turnuva: sıraya göre puan ve genel sıralama. Eleme ('ko'): her yarışın sonuncusu elenir,
-// son kalan kazanır. Puan ve elenme koltuğa (renge) yazılır; oyuncu koltuğunu seri boyunca korur.
+// son kalan kazanır. İz Arenası maçı ('arena'): belli sayıda tur kazanan alır. Puan, galibiyet ve elenme koltuğa (renge) yazılır; oyuncu koltuğunu seri boyunca korur.
 import { MAPS, DRIVERS, makeRoster, cleanVehicle } from '../shared/sim.js';
+import { MATCH } from '../shared/arena.js';
 
-export const FORMATS = [1, 3, 5, 7, 'ko'];        // 1: tek yarış, 'ko': eleme
+export const FORMATS = [1, 3, 5, 7, 'ko', 'arena']; // 1: tek yarış, 'ko': eleme, 'arena': İz Arenası
 export const POINTS = [10, 8, 6, 5, 4, 3, 2, 1];  // sıraya göre; yarışı bitiremeyen 0 alır
 export const cleanFormat = value => FORMATS.includes(value) ? value : 1;
 
@@ -19,15 +20,16 @@ function shuffle(list) {
 const slot = (owner, botVehicle) => ({ owner, botVehicle, vehicle: botVehicle, name: '', human: false, points: 0, wins: 0, gained: 0, place: 0, out: null });
 
 export function createCup(total, players, bots, seed) {
-  const ko = total === 'ko';
+  const ko = total === 'ko', arena = total === 'arena';
   const size = bots ? DRIVERS.length : players.length;
   const vehicles = makeRoster([], DRIVERS.length, seed).map(r => r.vehicle);   // botların aracı turnuva boyunca aynı
   // elemede tek kişi kalana dek yarışılır
-  const races = ko ? Math.min(size - 1, Object.keys(MAPS).length) : total;
+  // arenada total, maçı almak için gereken galibiyettir; tur sayısı önceden belli değildir
+  const races = arena ? MATCH.target : ko ? Math.min(size - 1, Object.keys(MAPS).length) : total;
   return {
-    ko, total: races, index: 0, scored: false, final: false, timer: null, nextAt: null, cars: [],
+    ko, arena, total: races, index: 0, scored: false, final: false, timer: null, nextAt: null, cars: [],
     // elemede haritalar menüdeki sırayla gelir, turnuvada rastgele ve tekrarsız
-    maps: (ko ? Object.keys(MAPS) : shuffle(Object.keys(MAPS))).slice(0, races),
+    maps: arena ? [] : (ko ? Object.keys(MAPS) : shuffle(Object.keys(MAPS))).slice(0, races),
     slots: Array.from({ length: size }, (_, k) => slot(players[k]?.id ?? null, vehicles[k])),
   };
 }
@@ -55,9 +57,19 @@ export function cupRoster(cup, players) {
   return { roster, carIds };
 }
 
-// biten yarışın sıralamasına göre puan yazar (order: sıralanmış arabalar)
-export function scoreCup(cup, order) {
+// biten yarışın sıralamasına göre puan yazar (order: sıralanmış arabalar; winner: arenada turu alan araba)
+export function scoreCup(cup, order, winner = null) {
   const slotOf = car => cup.slots[cup.cars.length ? cup.cars[car.id] : car.id];
+  if (cup.arena) {
+    order.forEach((car, k) => {
+      const s = slotOf(car);
+      s.place = k + 1;
+      if (car.id === winner) s.wins++;
+    });
+    cup.scored = true;
+    cup.final = cup.slots.some(s => s.wins >= cup.total);
+    return;
+  }
   if (cup.ko) {
     order.forEach((car, k) => { slotOf(car).place = k + 1; });
     slotOf(order[order.length - 1]).out = cup.index + 1;           // sonuncu elenir
@@ -80,14 +92,15 @@ export function scoreCup(cup, order) {
 // Eleme: kalanlar (son yarıştaki sırayla), sonra en geç elenenden en erken elenene
 const still = s => s.out ?? Infinity;
 export const cupOrder = cup => cup.slots.map((s, car) => ({ ...s, car }))
-  .sort(cup.ko ? (a, b) => (still(b) > still(a)) - (still(a) > still(b)) || a.place - b.place || a.car - b.car
+  .sort(cup.arena ? (a, b) => b.wins - a.wins || a.place - b.place || a.car - b.car
+    : cup.ko ? (a, b) => (still(b) > still(a)) - (still(a) > still(b)) || a.place - b.place || a.car - b.car
     : (a, b) => b.points - a.points || b.wins - a.wins || a.place - b.place || a.car - b.car);
 
 // oyunculara gönderilen özet
 export function cupView(cup, players) {
   if (!cup) return null;
   return {
-    ko: cup.ko, total: cup.total, race: cup.index + 1, scored: cup.scored, final: cup.final,
+    ko: cup.ko, arena: cup.arena, total: cup.total, race: cup.index + 1, scored: cup.scored, final: cup.final,
     map: cup.maps[cup.index], nextMap: cup.final ? null : cup.maps[cup.index + (cup.scored ? 1 : 0)],
     nextIn: cup.nextAt ? Math.max(0, (cup.nextAt - Date.now()) / 1000) : null,
     table: cupOrder(cup).map(s => ({
