@@ -24,6 +24,7 @@ Sonra `http://localhost:5173` adresini aç. Aynı ağdaki cihazlar, sunucunun ya
 ## Oynanış
 
 - **Online:** biri oda kurar, diğerleri davet linkiyle ya da 5 harfli kodla katılır (en çok 8 kişi, boş yerlere bot). Diğer oyuncuların adı araçlarının üstünde görünür.
+- **Turnuva:** oda sahibi 3, 5 ya da 7 yarış seçer; haritalar rastgele gelir, sıraya göre puan verilir (10-8-6-5-4-3-2-1) ve sonunda şampiyonluk kürsüsü çıkar.
 - **Yeniden bağlanma:** bağlantısı kopan ya da sayfayı yenileyen oyuncunun yeri 60 sn saklanır; o sırada arabasını bot sürer.
 - **Çöl Kasabası:** yokuşlar, rampayla üstünden uçulabilen tren geçitleri, kum fırtınası ve kum hortumları.
 - **Tek başına:** botlarla antrenman; sürüş ayar kaydırıcıları yalnızca burada.

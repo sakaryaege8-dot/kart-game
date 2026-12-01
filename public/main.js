@@ -95,7 +95,8 @@ function useSession(next) {
   setText(el('vehicleName'), VEHICLES[type].name.toLocaleUpperCase('tr'));
   newRecordThisRace = false;
   resultsEl.hidden = true;
-  standingsHtml = '';
+  standingsHtml = ''; cupHtml = ''; championAt = null; championShown = false;
+  el('card').classList.remove('champion'); el('standTable').hidden = false;
   flashText = ''; flashTimer = 0;
 }
 
@@ -392,6 +393,8 @@ const HOST_ACTIONS = {
   restart: { button: 'restartBtn', ask: 'Yarışı baştan başlatmak için<small>tekrar R ya da düğmeye bas</small>' },
   toLobby: { button: 'allLobbyBtn', ask: 'Herkesi lobiye döndürmek için<small>düğmeye tekrar bas</small>' },
 };
+// onay yazısı: süren turnuvada lobiye dönmenin turnuvayı sileceği söylenir
+const askText = action => action === 'toLobby' && cupRunning() ? 'Turnuva iptal olacak<small>emin misin? düğmeye tekrar bas</small>' : HOST_ACTIONS[action]?.ask;
 const CONFIRM_MS = 2500;
 let pending = null;                 // onay bekleyen işlem
 const isHost = () => !!room && room.hostId === room.youId;
@@ -419,7 +422,7 @@ el('netCancel').addEventListener('click', () => goMenu());
 // yarışçı listesi: renk, yarışta alacağı aracın rengidir; boş yerler botla dolacaksa öyle yazar
 function showPlayers() {
   const rows = room.players.map((p, k) =>
-    `<li class="${p.id === room.youId ? 'me' : ''}" style="--car:${hex(DRIVERS[k].color)}"><i></i><span class="who">${esc(p.name)}${p.id === room.youId ? ' (sen)' : ''}</span>`
+    `<li class="${p.id === room.youId ? 'me' : ''}" style="--car:${hex(DRIVERS[room.cup ? p.car ?? k : k].color)}"><i></i><span class="who">${esc(p.name)}${p.id === room.youId ? ' (sen)' : ''}</span>`
     + `<small>${VEHICLES[cleanVehicle(p.vehicle)].name}</small>${p.id === room.hostId ? '<b>Oda sahibi</b>' : ''}${p.away ? '<b class="away">Bağlantı koptu</b>' : p.racing ? '<b class="racing">Yarışta</b>' : ''}</li>`);
   while (rows.length < DRIVERS.length) rows.push(`<li class="empty"><i></i><span class="who">${room.bots ? 'Bot' : 'Boş yer'}</span></li>`);
   el('playerList').innerHTML = rows.join('');
@@ -454,6 +457,7 @@ function onRoom(next) {
   if (invited) showInvite(null);
   const previous = room;
   room = next;
+  cupDeadline = room.cup?.nextIn != null ? performance.now() + room.cup.nextIn * 1000 : null;
   const host = room.hostId === room.youId;
   el('roomCode').textContent = room.code;
   showPlayers();
@@ -463,8 +467,18 @@ function onRoom(next) {
   el('itemsBox').disabled = !host || room.state === 'racing';
   el('startBtn').hidden = !host;
   el('startBtn').disabled = room.state === 'racing';
-  showMap(room.map, !host || room.state === 'racing');
-  setText(el('lobbyStatus'), room.state === 'racing' ? 'Yarış sürüyor — bir sonrakinde sen de varsın.'
+  const tournament = room.format > 1;
+  const locked = !host || room.state === 'racing' || cupRunning();
+  for (const b of el('formats').children) {
+    b.setAttribute('aria-pressed', String(Number(b.dataset.format) === room.format));
+    b.disabled = locked;
+  }
+  el('mapNote').hidden = !tournament;
+  el('botsBox').disabled = el('itemsBox').disabled = locked;
+  setText(el('startBtn'), cupRunning() ? 'Sıradaki yarış' : tournament ? 'Turnuvayı başlat' : 'Yarışı başlat');
+  showMap(tournament ? null : room.map, locked || tournament);
+  setText(el('lobbyStatus'), cupRunning() ? `Turnuva sürüyor (yarış ${room.cup.race}/${room.cup.total}) — sıradaki yarışta sen de varsın.`
+    : room.state === 'racing' ? 'Yarış sürüyor — bir sonrakinde sen de varsın.'
     : host ? `${room.players.length}/8 oyuncu. Hazır olunca başlat.` : `${room.players.length}/8 oyuncu. Oda sahibi bekleniyor.`);
 
   // yeniden bağlanırken eski yarış ekranı bırakılır; yarış sürüyorsa sunucu hemen yeniden gönderir
@@ -475,6 +489,7 @@ function onRoom(next) {
   }
   else if (room.state === 'lobby') { useMap(room.map); useSession(createSoloSession(false)); showScreen('lobby'); }
   else if (previous?.state !== room.state || previous?.hostId !== room.hostId) updateResultButtons();
+  if (inRace && !resultsEl.hidden) updateCupResults();
   updateHostButtons();
 }
 
@@ -485,6 +500,10 @@ el('joinBtn').addEventListener('click', () => {
 });
 el('soloBtn').addEventListener('click', e => { e.currentTarget.blur(); startSolo(); });
 el('startBtn').addEventListener('click', e => { e.currentTarget.blur(); audio.unlock(); socket.emit('start'); });
+el('formats').addEventListener('click', e => {
+  const button = e.target.closest('button');
+  if (button) { button.blur(); socket.emit('setFormat', Number(button.dataset.format)); }
+});
 el('botsBox').addEventListener('change', e => socket.emit('setBots', e.target.checked));
 el('itemsBox').addEventListener('change', e => socket.emit('setItems', e.target.checked));
 el('soloItemsBox').checked = soloItems;
@@ -576,28 +595,87 @@ const lapNoEl = el('lapNo'), lapTimeEl = el('lapTime'), totalTimeEl = el('totalT
 const resultsEl = el('results');
 
 let standingsHtml = '';
+// turnuva bitince son yarışın sonucu kısa süre görünür, ardından puanlara göre şampiyonluk kürsüsü gelir
+const CHAMPION_DELAY = 6000;
+let championAt = null, championShown = false;
+const championDue = () => cupOn() && room.cup.final && room.cup.scored && room.state === 'results';
+function championWait() {
+  if (!championDue()) return null;
+  championAt ??= performance.now() + CHAMPION_DELAY;
+  return Math.max(0, championAt - performance.now());
+}
+function podiumRows(list) {
+  const pictures = kartPictures(list.map(c => ({ color: c.color, type: c.type })));
+  // kürsü: ikinci solda, birinci ortada, üçüncü sağda (okuma sırası 1-2-3 kalır, yerleşimi CSS yapar)
+  return list.map((c, i) =>
+    `<li class="p${i + 1}${c.me ? ' me' : ''}">${pictures[i] ? `<img src="${pictures[i]}" alt="">` : ''}`
+    + `<span class="who">${esc(c.name)}</span><small>${c.detail}</small><div class="step">${i + 1}</div></li>`).join('');
+}
+function showChampion() {
+  const podium = podiumRows(room.cup.table.slice(0, 3).map(s => ({
+    color: s.color, type: session.world.cars[s.car]?.kart.vehicle || 'car', name: s.name, detail: `${s.points} puan`, me: s.owner === room.youId,
+  })));
+  el('standTable').hidden = true;
+  if (podium !== standingsHtml) { standingsHtml = podium; el('podium').innerHTML = podium; }
+  if (championShown) return;
+  championShown = true;
+  el('card').classList.add('champion');
+  resultsEl.classList.add('enter');                 // basamaklar yeniden yükselir
+  setTimeout(() => resultsEl.classList.remove('enter'), 1200);
+  audio.go();
+}
+
 function updateStandingsTable() {
+  if (championWait() === 0) { showChampion(); return; }
   const order = session.order();
   const time = c => c.race.phase === 'finished' ? fmtTime(c.race.total) : session.ended ? 'bitiremedi' : 'yarışıyor';
-  const pictures = kartPictures(order.slice(0, 3).map(c => ({ color: c.color, type: c.kart.vehicle })));
-  // kürsü: ikinci solda, birinci ortada, üçüncü sağda (okuma sırası 1-2-3 kalır, yerleşimi CSS yapar)
-  const podium = order.slice(0, 3).map((c, i) =>
-    `<li class="p${i + 1}${c === session.me ? ' me' : ''}">${pictures[i] ? `<img src="${pictures[i]}" alt="">` : ''}`
-    + `<span class="who">${esc(c.name)}</span><small>${time(c)}</small><div class="step">${i + 1}</div></li>`).join('');
+  const podium = podiumRows(order.slice(0, 3).map(c => ({ color: c.color, type: c.kart.vehicle, name: c.name, detail: time(c), me: c === session.me })));
   const rest = order.slice(3).map((c, i) =>
     `<tr class="${c === session.me ? 'me' : ''}"><td>${i + 4}. <i style="background:${hex(c.color)}"></i>${esc(c.name)} <small>${VEHICLES[c.kart.vehicle].name}</small></td><td>${time(c)}</td></tr>`).join('');
   const html = podium + rest;
   if (html !== standingsHtml) { standingsHtml = html; el('podium').innerHTML = podium; el('standTable').innerHTML = rest; }
 }
 
+/* ---------- turnuva: genel puan tablosu ve sıradaki yarış ---------- */
+let cupHtml = '', cupDeadline = null;
+const cupOn = () => !!(session.online && room?.cup);
+const cupRunning = () => !!room?.cup && !room.cup.final;
+function updateCupResults() {
+  const on = cupOn();
+  el('cupTable').hidden = !on;
+  el('resTable').hidden = on;                      // turnuvada tur süreleri yerine puanlar
+  if (!on) { el('recordNote').classList.remove('cup'); return; }
+  const cup = room.cup, scored = cup.scored && room.state === 'results';
+  const rows = cup.table.map((s, i) =>
+    `<tr class="${s.owner === room.youId ? 'me' : ''}"><td>${i + 1}. <i style="background:${hex(s.color)}"></i>${esc(s.name)}${s.away ? '<small>bağlantı koptu</small>' : ''}</td>`
+    + `<td class="gain">${scored ? '+' + s.gained : ''}</td><td class="total">${s.points}</td></tr>`).join('');
+  const html = `<tr><th>Genel puan</th><th>${scored ? 'Bu yarış' : ''}</th><th>Toplam</th></tr>${rows}`;
+  if (html !== cupHtml) { cupHtml = html; el('cupTable').innerHTML = html; }
+  const mine = session.order().indexOf(session.me) + 1;
+  const finished = session.me.race.phase === 'finished';
+  const wait = championWait(), champion = cup.table[0];
+  setText(el('resTitle'), wait === 0 ? (champion.owner === room.youId ? 'ŞAMPİYON SENSİN!' : `ŞAMPİYON: ${champion.name}`)
+    : `YARIŞ ${cup.race}/${cup.total} — ${finished ? `${mine}. oldun` : 'süre doldu'}`);
+  const note = el('recordNote');
+  note.className = 'cup';
+  const left = cupDeadline === null ? null : Math.max(0, Math.ceil((cupDeadline - performance.now()) / 1000));
+  setText(note, !scored ? 'Puanlar yarış herkes için bitince yazılır'
+    : cup.final ? (wait > 0 ? `Şampiyonluk kürsüsü ${Math.ceil(wait / 1000)} sn sonra` : `${cup.total} yarışlık turnuva tamamlandı`)
+      : `Sıradaki: ${MAPS[cup.nextMap].name}${left === null ? '' : ` · ${left} sn sonra başlıyor`}`);
+}
+
 function updateResultButtons() {
   const again = el('again'), back = el('toLobbyBtn');
   if (!session.online) { again.hidden = false; again.disabled = false; again.textContent = 'Tekrar'; back.hidden = true; return; }
   const host = room && room.hostId === room.youId, over = room?.state === 'results';
+  const cup = room?.cup;
   again.hidden = false;
   again.disabled = !(host && over);
-  again.textContent = !over ? 'Diğerleri bekleniyor…' : host ? 'Tekrar' : 'Oda sahibi bekleniyor…';
+  setText(again, !over ? 'Diğerleri bekleniyor…'
+    : !host ? (cup && !cup.final ? 'Sıradaki yarış bekleniyor…' : 'Oda sahibi bekleniyor…')
+      : !cup ? 'Tekrar' : cup.final ? 'Yeni turnuva' : 'Sonraki yarış');
   back.hidden = !(host && over);
+  setText(back, pending?.action === 'cancelCup' ? 'Emin misin? Turnuva silinir' : cupRunning() ? 'Turnuvayı iptal et' : 'Lobiye dön');
 }
 
 function showResults() {
@@ -618,6 +696,7 @@ function showResults() {
   if (race.lapEligible.includes(false)) text += session.world.items ? ' · * eşyalı yarışta rekor sayılmaz' : ' · * ayarlar değişik, rekor sayılmaz';
   note.textContent = text;
   updateResultButtons();
+  updateCupResults();
   resultsEl.hidden = false;
 }
 
@@ -625,7 +704,13 @@ el('again').addEventListener('click', e => {
   e.currentTarget.blur();
   if (session.online) socket.emit('start'); else restartSolo();
 });
-el('toLobbyBtn').addEventListener('click', () => socket.emit('toLobby'));
+// süren turnuvayı iptal etmek iki kez istenir
+el('toLobbyBtn').addEventListener('click', e => {
+  e.currentTarget.blur();
+  if (!cupRunning() || (pending?.action === 'cancelCup' && performance.now() < pending.until)) { pending = null; socket.emit('toLobby'); }
+  else pending = { action: 'cancelCup', until: performance.now() + CONFIRM_MS };
+  updateResultButtons();
+});
 el('resMenuBtn').addEventListener('click', () => goMenu());
 
 function handleRaceEvent(ev) {
@@ -769,9 +854,9 @@ function updateHud(dt) {
     if (missileBeep <= 0) { audio.warn(); missileBeep = clamp(Math.hypot(incoming.x - kart.x, incoming.z - kart.z) / 260, 0.09, 0.7); }
   } else missileBeep = 0;
   let html = '';
-  if (pending) updateHostButtons();   // onay süresi dolunca yazılar eski haline döner
+  if (pending) { updateHostButtons(); if (!resultsEl.hidden) updateResultButtons(); }   // onay süresi dolunca yazılar eski haline döner
   if (screen !== 'game') html = '';
-  else if (pending) html = `<span style="color:var(--yellow)">${HOST_ACTIONS[pending.action].ask}</span>`;
+  else if (pending && askText(pending.action)) html = `<span style="color:var(--yellow)">${askText(pending.action)}</span>`;
   else if (incoming) html = '<span style="color:#ff3b6b">FÜZE GELİYOR!</span>';
   else if (kart.reverseTimer > 0) html = `<span style="color:#ff6ad5">KONTROLLER TERS!</span><small>${Math.ceil(kart.reverseTimer)}</small>`;
   else if (closing?.ahead && !(flashTimer > 0)) html = '<span style="color:#ffd23f">TREN GELİYOR!<small>bekle ya da rampadan uç</small></span>';
@@ -816,7 +901,7 @@ function updateHud(dt) {
   setText(lapTimeEl, fmtTime(lapNow));
   setText(totalTimeEl, fmtTime(total));
   setText(bestTimeEl, record === null ? '–' : fmtTime(record));
-  if (!resultsEl.hidden) updateStandingsTable();
+  if (!resultsEl.hidden) { updateStandingsTable(); updateCupResults(); }
 }
 
 /* ===================== küçük harita (sabit yönlü) ===================== */

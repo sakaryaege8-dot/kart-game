@@ -10,6 +10,7 @@
     "test": "node test/online.test.js",
     "smoke": "node test/smoke.js",
     "test:room": "node test/room.test.js",
+    "test:cup": "node test/cup.test.js",
     "test:items": "node test/items.test.js",
     "test:mech": "node test/mechanics.test.js",
     "test:maps": "node test/maps.test.js"

@@ -3,6 +3,7 @@ import { randomBytes } from 'node:crypto';
 import {
   createMapTrack, cleanMap, defaultTuning, cleanVehicle, createWorld, makeRoster, createBot, stepWorld, standings, decodeInput, NEUTRAL_INPUT,
 } from '../shared/sim.js';
+import { cleanFormat, createCup, cupRoster, scoreCup, cupView } from './cup.js';
 
 const STEP = 1 / 60;
 const MAX_PLAYERS = 8, MAX_ROOMS = 100, SNAPSHOT_EVERY = 2;
@@ -23,7 +24,7 @@ function cleanName(raw) {
   return name || 'Sürücü';
 }
 
-export function createRoomManager({ finishGrace = 60, allHumansGrace = 60, maxRaceSec = 600, maxRaces = 5, reconnectGrace = 60 } = {}) {
+export function createRoomManager({ finishGrace = 60, allHumansGrace = 60, maxRaceSec = 600, maxRaces = 5, reconnectGrace = 60, cupBreak = 20 } = {}) {
   const rooms = new Map();
   // yük ölçümü (sunucu açıldığından beri): tick süresi ve yetişilemeyip atlanan tick sayısı
   const load = { ticks: 0, totalMs: 0, maxMs: 0, dropped: 0 };
@@ -37,7 +38,7 @@ export function createRoomManager({ finishGrace = 60, allHumansGrace = 60, maxRa
   }
 
   function createRoom(map) {
-    const room = { code: newCode(), players: [], hostId: null, bots: true, items: true, map: cleanMap(map), state: 'lobby', race: null, raceCounter: 0, nextPlayerId: 1 };
+    const room = { code: newCode(), players: [], hostId: null, bots: true, items: true, map: cleanMap(map), format: 1, cup: null, state: 'lobby', race: null, raceCounter: 0, nextPlayerId: 1 };
     rooms.set(room.code, room);
     return room;
   }
@@ -46,7 +47,8 @@ export function createRoomManager({ finishGrace = 60, allHumansGrace = 60, maxRa
     for (const p of room.players) {
       p.send('room', {
         code: room.code, state: room.state, hostId: room.hostId, youId: p.id, bots: room.bots, items: room.items, map: room.map,
-        players: room.players.map(o => ({ id: o.id, name: o.name, vehicle: o.vehicle, away: o.away, racing: room.state === 'racing' && o.carId !== null })),
+        format: room.format, cup: cupView(room.cup, room.players),
+        players: room.players.map(o => ({ id: o.id, name: o.name, vehicle: o.vehicle, car: o.carId, away: o.away, racing: room.state === 'racing' && o.carId !== null })),
       });
     }
   }
@@ -65,22 +67,35 @@ export function createRoomManager({ finishGrace = 60, allHumansGrace = 60, maxRa
 
   const raceStartData = (room, player) => ({ raceId: room.race.id, roster: room.race.roster, carId: player.carId, tick: room.race.tick, items: room.items, map: room.race.world.map });
 
+  // yeni yarış isteği: turnuva yoksa kurulur, bir yarışı bittiyse sıradakine geçilir
+  function beginRace(room) {
+    if (room.cup?.final) room.cup = null;
+    if (!room.cup && room.format > 1) room.cup = createCup(room.format, room.players, room.bots, 1 + Math.floor(Math.random() * 100000));
+    else if (room.cup?.scored) { room.cup.index++; room.cup.scored = false; }
+    startRace(room);
+  }
+
+  // sıradaki (ya da baştan alınan) yarışı çalıştırır
   function startRace(room) {
     stopLoop(room);
+    stopBreak(room);
     const seed = 1 + Math.floor(Math.random() * 100000);
-    const roster = makeRoster(room.players.map(p => ({ name: p.name, vehicle: p.vehicle })), room.bots ? MAX_PLAYERS : 0, seed);
-    const track = trackFor(room.map);
+    const cup = room.cup, map = cup ? cup.maps[cup.index] : room.map;
+    // turnuvada herkes aynı araba numarasını (rengi ve puanı) korur
+    const { roster, carIds } = cup ? cupRoster(cup, room.players)
+      : { roster: makeRoster(room.players.map(p => ({ name: p.name, vehicle: p.vehicle })), room.bots ? MAX_PLAYERS : 0, seed), carIds: new Map(room.players.map((p, i) => [p.id, i])) };
+    const track = trackFor(map);
     const world = createWorld(track, roster, seed, { items: room.items });
     room.state = 'racing';
-    world.map = room.map;     // lobide harita sonradan değişse de yarışınki bilinir
+    world.map = map;          // lobide harita sonradan değişse de yarışınki bilinir
     room.race = { id: ++room.raceCounter, world, roster, track, tick: 0, events: [], firstFinish: null, allHumansFinish: null, allFinish: null, timer: null, due: process.hrtime.bigint(), startedAt: Date.now() };
-    room.players.forEach((p, i) => {
-      p.carId = i;
+    for (const p of room.players) {
+      p.carId = carIds.get(p.id) ?? null;
       resetInputs(p);
-      if (p.away) botTakeover(world, world.cars[i]);   // dönerse arabasını geri alır
-    });
+      if (p.away && p.carId !== null) botTakeover(world, world.cars[p.carId]);   // dönerse arabasını geri alır
+    }
     broadcastRoom(room);
-    for (const p of room.players) p.send('raceStart', raceStartData(room, p));
+    for (const p of room.players) if (p.carId !== null) p.send('raceStart', raceStartData(room, p));
     room.race.timer = setInterval(() => pump(room), 4);
   }
 
@@ -146,15 +161,34 @@ export function createRoomManager({ finishGrace = 60, allHumansGrace = 60, maxRa
 
   function stopLoop(room) { if (room.race && room.race.timer) { clearInterval(room.race.timer); room.race.timer = null; } }
 
+  function stopBreak(room) { if (room.cup) { clearTimeout(room.cup.timer); room.cup.timer = null; room.cup.nextAt = null; } }
+
+  // yarış arası: süre dolunca sıradaki yarış kendiliğinden başlar
+  function scheduleNext(room, seconds) {
+    const cup = room.cup;
+    cup.nextAt = Date.now() + seconds * 1000;
+    cup.timer = setTimeout(() => {
+      if (room.cup !== cup || room.state !== 'results') return;
+      if (activeRaces() >= maxRaces) { scheduleNext(room, 5); broadcastRoom(room); return; }
+      beginRace(room);
+    }, seconds * 1000);
+  }
+
   function endRace(room) {
     stopLoop(room);
     room.state = 'results';
+    if (room.cup) {
+      scoreCup(room.cup, standings(room.race.world, room.race.track));
+      if (!room.cup.final) scheduleNext(room, cupBreak);
+    }
     for (const p of room.players) if (p.carId !== null) p.send('raceEnd', { raceId: room.race.id });
     broadcastRoom(room);
   }
 
   function toLobby(room) {
     stopLoop(room);
+    stopBreak(room);
+    room.cup = null;               // lobiye dönmek turnuvayı bitirir
     room.state = 'lobby';
     room.race = null;
     for (const p of room.players) p.carId = null;
@@ -183,7 +217,7 @@ export function createRoomManager({ finishGrace = 60, allHumansGrace = 60, maxRa
     if (i < 0) return;
     room.players.splice(i, 1);
     clearTimeout(player.timer);
-    if (!room.players.length) { stopLoop(room); rooms.delete(room.code); return; }
+    if (!room.players.length) { stopLoop(room); stopBreak(room); rooms.delete(room.code); return; }
     fixHost(room);
     if (room.state === 'racing' && player.carId !== null) {
       const car = room.race.world.cars[player.carId];
@@ -269,15 +303,18 @@ export function createRoomManager({ finishGrace = 60, allHumansGrace = 60, maxRa
       reply(ack, { ok: true, code: room.code, token: seat.token });   // oda ve yarış bilgisinden sonra gider
     });
     socket.on('leave', leave);
-    socket.on('setItems', value => { if (isHost() && room.state !== 'racing') { room.items = !!value; broadcastRoom(room); } });
-    socket.on('setMap', value => { if (isHost() && room.state !== 'racing') { room.map = cleanMap(value); broadcastRoom(room); } });
+    // turnuva sürerken ayarlar sabittir
+    const canSet = () => isHost() && room.state !== 'racing' && !(room.cup && !room.cup.final);
+    socket.on('setFormat', value => { if (canSet()) { room.format = cleanFormat(value); broadcastRoom(room); } });
+    socket.on('setItems', value => { if (canSet()) { room.items = !!value; broadcastRoom(room); } });
+    socket.on('setMap', value => { if (canSet()) { room.map = cleanMap(value); broadcastRoom(room); } });
     // seçim bir sonraki yarışta geçerli olur
     socket.on('setVehicle', value => { if (room) { player.vehicle = cleanVehicle(value); broadcastRoom(room); } });
-    socket.on('setBots', value => { if (isHost() && room.state !== 'racing') { room.bots = !!value; broadcastRoom(room); } });
+    socket.on('setBots', value => { if (canSet()) { room.bots = !!value; broadcastRoom(room); } });
     socket.on('start', () => {
       if (!isHost() || room.state === 'racing') return;
       if (activeRaces() >= maxRaces) { send('notice', 'Sunucuda şu an çok fazla yarış var. Biraz sonra tekrar dene.'); return; }
-      startRace(room);
+      beginRace(room);
     });
     // oda sahibi süren yarışı herkes için baştan başlatır
     socket.on('restart', () => {
@@ -315,6 +352,6 @@ export function createRoomManager({ finishGrace = 60, allHumansGrace = 60, maxRa
       tickMsAvg: Number((load.totalMs / Math.max(1, load.ticks)).toFixed(3)), tickMsMax: Number(load.maxMs.toFixed(2)),
       droppedTicks: load.dropped,
     }),
-    closeAll() { for (const r of rooms.values()) { stopLoop(r); for (const p of r.players) clearTimeout(p.timer); } rooms.clear(); },
+    closeAll() { for (const r of rooms.values()) { stopLoop(r); stopBreak(r); for (const p of r.players) clearTimeout(p.timer); } rooms.clear(); },
   };
 }
