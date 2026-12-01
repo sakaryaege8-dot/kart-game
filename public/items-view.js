@@ -3,10 +3,12 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { ITEMS, ITEM } from '/shared/items.js';
 import { toon, addOutline, outlineMaterial } from './toon.js';
+import { slopeQuaternion } from './hills.js';
 
 const TAU = Math.PI * 2;
 
-export function createItemsView(scene) {
+// ground(x, z): zeminin yüksekliği (yokuşlu haritalar)
+export function createItemsView(scene, ground) {
   const basic = (color, opacity = 1, extra = {}) =>
     new THREE.MeshBasicMaterial({ color, transparent: opacity < 1, opacity, depthWrite: opacity >= 1, ...extra });
   // yarı saydam renk (açık gökyüzünde beyaza yanmasın diye normal karıştırma)
@@ -105,7 +107,7 @@ export function createItemsView(scene) {
   function shockwave(anchor, color, radius, life = 0.45) {
     const m = new THREE.Mesh(new THREE.RingGeometry(0.75, 1, 36).rotateX(-Math.PI / 2), glow(color, 0.9));
     effect(m, life, k => {
-      m.position.copy(anchor()); m.position.y = 0.15;
+      m.position.copy(anchor()); m.position.y = ground(m.position.x, m.position.z) + 0.15;
       m.scale.setScalar(0.5 + Math.sqrt(k) * radius);
       m.material.opacity = 0.9 * (1 - k);
     });
@@ -194,7 +196,8 @@ export function createItemsView(scene) {
 
   function makeBeam(g, h, views) {
     const from = views.get(h.owner)?.root.position;
-    const a = new THREE.Vector3(from ? from.x : h.x, 1.1, from ? from.z : h.z), b = new THREE.Vector3(h.x2, 1.1, h.z2);
+    const a = new THREE.Vector3(from ? from.x : h.x, 0, from ? from.z : h.z), b = new THREE.Vector3(h.x2, 0, h.z2);
+    for (const end of [a, b]) end.y = ground(end.x, end.z) + 1.1;
     const length = Math.max(0.1, a.distanceTo(b));
     const line = new THREE.Group(); line.position.copy(a); g.add(line);
     line.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), b.clone().sub(a).normalize());
@@ -245,7 +248,7 @@ export function createItemsView(scene) {
       if (t - puffAt > 0.035) {
         puffAt = t;
         const puff = new THREE.Mesh(smoke, basic(0xdfe3f2, 0.75));
-        const at = new THREE.Vector3(g.position.x - Math.sin(body.rotation.y) * 2.2, body.position.y, g.position.z - Math.cos(body.rotation.y) * 2.2);
+        const at = new THREE.Vector3(g.position.x - Math.sin(body.rotation.y) * 2.2, g.position.y + body.position.y, g.position.z - Math.cos(body.rotation.y) * 2.2);
         effect(puff, 0.5, k => { puff.position.copy(at); puff.scale.setScalar(0.6 + k * 1.6); puff.material.opacity = 0.75 * (1 - k); });
       }
     };
@@ -269,13 +272,14 @@ export function createItemsView(scene) {
   }
 
   function makeHazard(h, cars, views) {
-    if (h.type === 'fake') { const box = makeBox(); box.position.set(h.x, 0, h.z); return box; }
-    const g = new THREE.Group(); g.position.set(h.x, 0, h.z);
+    if (h.type === 'fake') { const box = makeBox(); box.position.set(h.x, ground(h.x, h.z), h.z); return box; }
+    const g = new THREE.Group(); g.position.set(h.x, ground(h.x, h.z), h.z);
     if (h.type === 'portal') g.userData.animate = makePortal(g, cars.find(c => c.id === h.owner)?.kart.heading || 0);
     else if (h.type === 'hole') g.userData.animate = makeHole(g, cars.find(c => c.id === h.owner)?.kart.heading || 0);
     else if (h.type === 'beam') { g.position.set(0, 0, 0); g.userData.animate = makeBeam(g, h, views); }
     else if (h.type === 'missile') { g.userData.live = { ...h }; g.userData.animate = makeMissile(g, g.userData.live); }
     else if (h.type === 'bomb') { g.userData.live = { ...h }; g.userData.animate = makeBomb(g, g.userData.live); }
+    if (h.type === 'hole') g.quaternion.premultiply(slopeQuaternion(ground, h.x, h.z));   // geniş disk yamaca yatar
     scene.add(g);
     return g;
   }
@@ -334,7 +338,7 @@ export function createItemsView(scene) {
         // savurma izi: tepeden vurulan yana doğru yay
         const trail = add(hammer, new THREE.RingGeometry(1.3, 2.8, 24, 1, ev.side > 0 ? Math.PI / 2 - 1.7 : Math.PI / 2, 1.7), glow(0xfff0b0, 0.7), 0, -0.2, 3);
         effect(hammer, 0.4, k => {
-          hammer.position.copy(view.root.position); hammer.position.y = 0.8;
+          hammer.position.copy(view.root.position); hammer.position.y = ground(hammer.position.x, hammer.position.z) + 0.8;
           hammer.rotation.y = view.root.rotation.y;
           hammer.userData.arm.rotation.z = -ev.side * Math.min(1, k * 1.8) * 1.7;
           hammer.userData.arm.position.set(0, -0.2, 3);
@@ -355,7 +359,7 @@ export function createItemsView(scene) {
             const b = add(bolt, boltGeometry, inner, 0, 0.6, 0); b.scale.set(2.4, 12, 2.2); b.rotation.y = angle;
           }
           effect(bolt, 0.45, k => {
-            bolt.position.copy(view.root.position); bolt.position.y = 0.6;
+            bolt.position.copy(view.root.position); bolt.position.y = ground(bolt.position.x, bolt.position.z) + 0.6;
             bolt.visible = k < 0.35 || k > 0.55; // bir kez göz kırpar
             bolt.scale.x = bolt.scale.z = 1 - k * 0.6;
           });
@@ -366,20 +370,20 @@ export function createItemsView(scene) {
         shockwave(onCar, 0x3fe0d0, 6, 0.6);
         const column = new THREE.Mesh(new THREE.CylinderGeometry(1.8, 1.8, 7, 24, 1, true), glow(0x7dfff0, 0.6));
         effect(column, 0.5, k => {
-          column.position.copy(view.root.position); column.position.y = 3.5;
+          column.position.copy(view.root.position); column.position.y = ground(column.position.x, column.position.z) + 3.5;
           column.scale.set(1 - k, 1 + k * 0.5, 1 - k);
           column.material.opacity = 0.6 * (1 - k);
         });
       } else if (ev.type === 'itemBoom') {
         const hole = ev.item === 'blackhole';
-        const at = new THREE.Vector3(ev.x, 0, ev.z), here = () => at;
+        const at = new THREE.Vector3(ev.x, ground(ev.x, ev.z), ev.z), here = () => at;
         const colors = hole ? [0xb57bff, 0xf1e0ff, 0x6a2bd9] : ev.item === 'missile' ? [0xff7a1f, 0xffd23f, 0xff3b6b]
           : ev.item === 'bomb' ? [0xff5236, 0xffd23f, 0x2b3050] : ev.item === 'fizzle' ? [0xdfe3f2, 0xaab0c8, 0xffffff] : [0xff5a5a, 0xffd23f, 0xffffff];
         burst(here, colors, hole ? 22 : 14, hole ? 12 : 5, hole ? 0.8 : 0.6, hole ? 1.2 : 0.8);
         shockwave(here, colors[0], hole ? ITEM.holeRadius : 5, hole ? 0.7 : 0.45);
         const ball = new THREE.Mesh(new THREE.SphereGeometry(1, 24, 16), glow(colors[0], 0.6));
         const size = hole ? 8 : 2.6;
-        effect(ball, 0.45, k => { ball.position.set(ev.x, 1.2, ev.z); ball.scale.setScalar(0.5 + Math.sqrt(k) * size); ball.material.opacity = 0.6 * (1 - k); });
+        effect(ball, 0.45, k => { ball.position.set(ev.x, at.y + 1.2, ev.z); ball.scale.setScalar(0.5 + Math.sqrt(k) * size); ball.material.opacity = 0.6 * (1 - k); });
       }
     },
 
@@ -387,17 +391,18 @@ export function createItemsView(scene) {
       time += dt;
       if (items) {
         while (boxes.length < items.boxes.length) boxes.push(makeBox());
-        items.boxes.forEach((b, i) => { boxes[i].position.x = b.x; boxes[i].position.z = b.z; boxes[i].visible = b.t <= 0; floatBox(boxes[i], time); });
+        items.boxes.forEach((b, i) => { boxes[i].position.set(b.x, ground(b.x, b.z), b.z); boxes[i].visible = b.t <= 0; floatBox(boxes[i], time); });
         const alive = new Set();
         for (const h of items.hazards) {
           if (h.type === 'storm') continue;
           alive.add(h.id);
           let o = hazards.get(h.id);
           if (!o) { o = makeHazard(h, cars, views); o.userData.born = time; hazards.set(h.id, o); }
-          if (h.type === 'fake') { o.position.x = h.x; o.position.z = h.z; floatBox(o, time); }
+          if (h.type === 'fake') { o.position.set(h.x, ground(h.x, h.z), h.z); floatBox(o, time); }
           else {
             if (o.userData.live) Object.assign(o.userData.live, h);   // ağdan her pakette yeni nesne gelir
             o.userData.animate?.(time, time - o.userData.born);
+            if (o.userData.live) o.position.y = ground(o.position.x, o.position.z);   // füze ve bomba yokuşu izler
           }
         }
         for (const [id, o] of hazards) if (!alive.has(id)) { dispose(o); hazards.delete(id); }
@@ -410,7 +415,7 @@ export function createItemsView(scene) {
         let hammer = hammers.get(car.id);
         if (k.hammerTimer > 0) {
           if (!hammer) { hammer = makeHammer(); scene.add(hammer); hammers.set(car.id, hammer); }
-          hammer.position.copy(view.root.position); hammer.position.y = 0.8;
+          hammer.position.copy(view.root.position); hammer.position.y = ground(hammer.position.x, hammer.position.z) + 0.8;
           hammer.rotation.y = view.root.rotation.y;
           // sürücünün görüşünü kapatmasın diye sağ önde yatık taşınır
           hammer.userData.arm.position.set(-1.2, -0.2, 2.4);

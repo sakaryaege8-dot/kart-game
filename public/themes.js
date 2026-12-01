@@ -48,6 +48,16 @@ export const THEMES = {
     hills: [], peak: 0, cap: 0, indoors: true,
     bounce: 0xc9945a, dust: 0xe8c9a0,
   },
+  desert: {
+    banner: 'ÇÖL KASABASI',
+    sky: { top: 0x4b2f8f, mid: 0xe0628a, low: 0xffc27a, cloud: 0xffab9c },   // gün batımı
+    ground: ['#e3a25c', '#da9752'],                      // kum
+    offroad: [0xf0bd78, 0xf6c886], road: 0x6e566c, centerLine: 0xffe3b0, curb: [0xffffff, 0xd6452f], wall: [0xa85a30, 0xffd9a0],
+    gate: 0xa85a30, roofs: [0xd6452f, 0x2f9c95, 0xffc23f], steps: [0xc8864e, 0xdc9c62],
+    flowers: [],
+    hills: [], peak: 0, cap: 0, desert: true,
+    bounce: 0xd9854a, dust: 0xf2c58c, sun: 0xffd2a0, ambient: 0xffe0d0,
+  },
   space: {
     banner: 'UZAY İSTASYONU',
     sky: { top: 0x070a24, mid: 0x121a4a, low: 0x2a2468, cloud: null },       // bulutsuz yıldızlı gök

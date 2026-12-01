@@ -5,7 +5,7 @@ import { toon } from './toon.js';
 const rand = (a, b) => a + Math.random() * (b - a);
 
 // tek çizim çağrılı parçacık havuzu; parçacık önce şişer sonra küçülerek kaybolur
-function createParticles(scene, count, geometry, material) {
+function createParticles(scene, count, geometry, material, ground) {
   const mesh = new THREE.InstancedMesh(geometry, material, count);
   mesh.frustumCulled = false;
   scene.add(mesh);
@@ -33,7 +33,7 @@ function createParticles(scene, count, geometry, material) {
         if (p.life <= 0) { hide(i); return; }
         const age = 1 - p.life / p.max, keep = Math.exp(-p.drag * dt);
         p.vx *= keep; p.vz *= keep; p.vy -= p.gravity * dt;
-        p.x += p.vx * dt; p.y = Math.max(0.1, p.y + p.vy * dt); p.z += p.vz * dt;
+        p.x += p.vx * dt; p.y = Math.max(ground(p.x, p.z) + 0.1, p.y + p.vy * dt); p.z += p.vz * dt;
         const shrink = age < 0.6 ? 1 : (1 - age) / 0.4;
         o.position.set(p.x, p.y, p.z);
         o.rotation.set(p.spin, p.spin * 0.7, 0);
@@ -46,7 +46,7 @@ function createParticles(scene, count, geometry, material) {
 }
 
 // lastik izleri: halka tampon; dolunca en eski parça silinir
-function createTireMarks(scene, count) {
+function createTireMarks(scene, count, ground) {
   const positions = new Float32Array(count * 18);
   const attribute = new THREE.BufferAttribute(positions, 3);
   const geometry = new THREE.BufferGeometry();
@@ -62,9 +62,10 @@ function createTireMarks(scene, count) {
     reset() { positions.fill(0); attribute.needsUpdate = true; cursor = 0; },
     add(ax, az, bx, bz, width) {
       const len = Math.hypot(bx - ax, bz - az);
-      const sx = -(bz - az) / len * width / 2, sz = (bx - ax) / len * width / 2, y = 0.08;
-      positions.set([ax + sx, y, az + sz, ax - sx, y, az - sz, bx + sx, y, bz + sz,
-        ax - sx, y, az - sz, bx - sx, y, bz - sz, bx + sx, y, bz + sz], cursor * 18);
+      const sx = -(bz - az) / len * width / 2, sz = (bx - ax) / len * width / 2;
+      const ay = ground(ax, az) + 0.08, by = ground(bx, bz) + 0.08;
+      positions.set([ax + sx, ay, az + sz, ax - sx, ay, az - sz, bx + sx, by, bz + sz,
+        ax - sx, ay, az - sz, bx - sx, by, bz - sz, bx + sx, by, bz + sz], cursor * 18);
       cursor = (cursor + 1) % count;
       attribute.needsUpdate = true;
     },
@@ -105,13 +106,14 @@ function createSpeedLines(camera) {
   };
 }
 
-export function createEffects(scene, camera) {
+// ground(x, z): zeminin yüksekliği (yokuşlu haritalar)
+export function createEffects(scene, camera, ground) {
   scene.add(camera); // kameraya bağlı çizgiler çizilsin
   const puffs = createParticles(scene, 320, new THREE.IcosahedronGeometry(0.5, 1),
-    toon(0xffffff, { transparent: true, opacity: 0.7, depthWrite: false, emissive: 0x3a3c48 }));
+    toon(0xffffff, { transparent: true, opacity: 0.7, depthWrite: false, emissive: 0x3a3c48 }), ground);
   const sparks = createParticles(scene, 200, new THREE.OctahedronGeometry(0.5),
-    new THREE.MeshBasicMaterial({ color: 0xffffff }));
-  const marks = createTireMarks(scene, 900);
+    new THREE.MeshBasicMaterial({ color: 0xffffff }), ground);
+  const marks = createTireMarks(scene, 900, ground);
   const lines = createSpeedLines(camera);
 
   return {
@@ -132,22 +134,22 @@ export function createEffects(scene, camera) {
     // sıvıya düşüş: yukarı sıçrayan damlalar
     splash(x, z, color) {
       for (let k = 0; k < 26; k++) {
-        puffs.spawn({ x: x + rand(-1, 1), y: 0.4, z: z + rand(-1, 1), vx: rand(-5, 5), vy: rand(3, 10), vz: rand(-5, 5),
+        puffs.spawn({ x: x + rand(-1, 1), y: ground(x, z) + 0.4, z: z + rand(-1, 1), vx: rand(-5, 5), vy: rand(3, 10), vz: rand(-5, 5),
           gravity: 18, drag: 1.2, life: rand(0.5, 1), from: rand(0.35, 0.8), to: 0.9, color });
       }
     },
     // ivx, ivz: topakların aracın peşinden sürüklenmesi için başlangıç hızı
     tireSmoke(x, z, scale, ivx, ivz) {
-      puffs.spawn({ x: x + rand(-0.2, 0.2), y: 0.3, z: z + rand(-0.2, 0.2), vx: ivx + rand(-0.9, 0.9), vy: rand(0.5, 1.4), vz: ivz + rand(-0.9, 0.9),
+      puffs.spawn({ x: x + rand(-0.2, 0.2), y: ground(x, z) + 0.3, z: z + rand(-0.2, 0.2), vx: ivx + rand(-0.9, 0.9), vy: rand(0.5, 1.4), vz: ivz + rand(-0.9, 0.9),
         life: rand(0.25, 0.45), from: 0.22 * scale, to: 0.7 * scale, color: 0xf2f5ff });
     },
     dust(x, z, scale, ivx, ivz, color = 0xf0bd68) {
-      puffs.spawn({ x: x + rand(-0.3, 0.3), y: 0.25, z: z + rand(-0.3, 0.3), vx: ivx + rand(-1, 1), vy: rand(0.8, 1.8), vz: ivz + rand(-1, 1),
+      puffs.spawn({ x: x + rand(-0.3, 0.3), y: ground(x, z) + 0.25, z: z + rand(-0.3, 0.3), vx: ivx + rand(-1, 1), vy: rand(0.8, 1.8), vz: ivz + rand(-1, 1),
         life: rand(0.4, 0.7), from: 0.2 * scale, to: 0.85 * scale, color });
     },
     // vx, vz: aracın gerisine doğru
     spark(x, z, vx, vz, color) {
-      sparks.spawn({ x, y: 0.2, z, vx: vx + rand(-3, 3), vy: rand(1.5, 4.5), vz: vz + rand(-3, 3),
+      sparks.spawn({ x, y: ground(x, z) + 0.2, z, vx: vx + rand(-3, 3), vy: rand(1.5, 4.5), vz: vz + rand(-3, 3),
         gravity: 16, drag: 1, life: rand(0.18, 0.36), from: rand(0.12, 0.24), to: 0.08, color });
     },
     // turbo alevinin bıraktığı kor

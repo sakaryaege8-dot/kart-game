@@ -9,6 +9,7 @@ import { plantIce } from './ice.js';
 import { plantVolcano, createCrater } from './volcano.js';
 import { plantToys, buildRoom } from './toys.js';
 import { plantSpace } from './space.js';
+import { buildDesertTown, plantDesert, buildMesas } from './desert.js';
 
 const TAU = Math.PI * 2;
 const DARK = 0x2b3050, WHITE = 0xffffff, RED = 0xff4d5e, YELLOW = 0xffd23f, BLUE = 0x2f8cff, WOOD = 0xa8693a;
@@ -118,7 +119,8 @@ export function createScenery(scene, track, theme) {
   {
     const LENGTH = 18, ROWS = 4;
     const spots = [];
-    for (const along of [-30, -8, 28, 50]) for (const side of [1, -1]) spots.push({ along, side });
+    // çöl kasabasında tribün yerine dükkânlar var (insanlar verandalarda)
+    if (!theme.desert) for (const along of [-30, -8, 28, 50]) for (const side of [1, -1]) spots.push({ along, side });
     for (const { along, side } of spots) {
       const i = ((steps(Math.abs(along)) * Math.sign(along)) % n + n) % n;
       const heading = headingAt(i), front = WD + 3;
@@ -156,6 +158,8 @@ export function createScenery(scene, track, theme) {
       taken.push({ x: middle.x, z: middle.z, r: LENGTH / 2 + 2 });
     }
   }
+  if (theme.desert) buildDesertTown({ scene, track, part, box, cylinder, bake, rnd, pick, beside, clearance, free, taken, steps, crowd, scatter });
+
   // seyirciler: renkli gövde ve baş; hafifçe zıplar
   const people = (geometry, lift) => {
     const mesh = new THREE.InstancedMesh(geometry, toon(0xffffff), Math.max(1, crowd.length));
@@ -276,6 +280,8 @@ export function createScenery(scene, track, theme) {
       plantVolcano({ part, cylinder, scatter, places, tall });
     } else if (track.theme === 'toy') {
       plantToys({ part, cylinder, scatter, places, tall });
+    } else if (theme.desert) {
+      plantDesert({ part, cylinder, scatter, places, tall });
     } else {
     for (const leaf of [0x2fae55, 0x7fd038]) {
       scatter([cylinder(0.4, 0.55, 2.8, 0, 1.4, 0, WOOD, 8),
@@ -308,6 +314,7 @@ export function createScenery(scene, track, theme) {
 
   /* ---- ufuktaki tepeler ve karlı dağlar (oda içindeki haritada yerine duvarlar) ---- */
   if (theme.indoors) buildRoom(scene, cx, cz, reach);
+  else if (theme.desert) buildMesas({ scene, toon, rnd, cx, cz, reach });
   else if (!theme.space) {
     const hill = new THREE.SphereGeometry(1, 24, 12, 0, TAU, 0, Math.PI / 2);
     const greens = theme.hills.map(color => toon(color));

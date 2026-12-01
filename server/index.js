@@ -40,7 +40,8 @@ export function startServer({ port = 5173, host = '0.0.0.0', lag = 0, jitter = 0
   app.use(express.static(path.join(root, 'public'), noCache));
 
   const server = http.createServer(app);
-  const io = new Server(server, { maxHttpBufferSize: 4096, allowRequest: (req, done) => done(null, sameOrigin(req)) });
+  // kopan bağlantı yaklaşık 20 saniyede fark edilsin (yer saklama ve bot devri o zaman başlar)
+  const io = new Server(server, { pingInterval: 10000, pingTimeout: 10000, maxHttpBufferSize: 4096, allowRequest: (req, done) => done(null, sameOrigin(req)) });
 
   io.on('connection', socket => {
     const inbound = delayLine(lag, jitter), outbound = delayLine(lag, jitter);

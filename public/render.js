@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { F, TAU, MECH, JUMP, TRAPS, sectionAt, edgeAt, inLake, clamp, lerp, angDiff, airFlight } from '/shared/sim.js';
+import { F, TAU, MECH, JUMP, TRAPS, heightAt, sectionAt, edgeAt, inLake, clamp, lerp, angDiff, airFlight } from '/shared/sim.js';
 import { isStalled } from './audio.js';
 import { createItemsView } from './items-view.js';
 import { toon, createSky } from './toon.js';
@@ -13,6 +13,11 @@ import { createScenery } from './scenery.js';
 import { buildKart } from './vehicles.js';
 import { createEffects } from './effects.js';
 import { createGhosts } from './glitch.js';
+import { createNameTag } from './nametags.js';
+import { createGroundGeometry, drapeLevel, tiltAt } from './hills.js';
+import { buildRailway, atCrossing } from './train.js';
+import { buildStorm } from './storm.js';
+import { buildTornadoes } from './tornado.js';
 
 export function createRenderer(canvas, initialTrack) {
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
@@ -56,17 +61,25 @@ function paintTheme(theme) {
   grassTexture.needsUpdate = true;
   sky.userData.paint(theme.sky);
   scene.fog.color.set(theme.sky.low);
+  scene.fog.near = 200; scene.fog.far = 680;           // fırtınalı haritadan dönünce eski haline
   skyLight.groundColor.set(theme.bounce || 0x7fb85c);  // yerden yansıyan ışık
   ground.visible = !theme.space;                       // uzayda zemin yok, pistin altında istasyon güvertesi var
+  sun.color.set(theme.sun || 0xfff1d6);                // gün batımı gibi temalar ışığın rengini de değiştirir
+  skyLight.color.set(theme.ambient || 0xeaf6ff);
 }
 
 // haritaya bağlı her şey (pist, duvarlar, çevre) bu grupta; harita değişince yeniden kurulur
-let track, RH, level, scenery, roadSurface, padTexture, rollGumballs, rollSnowballs, runGeysers, dropRocks, bobSprings, tipDominoes, snowfall, dustColor, runBelts, runLasers, runJump;
+let track, RH, level, scenery, roadSurface, padTexture, rollGumballs, rollSnowballs, runGeysers, dropRocks, bobSprings, tipDominoes, snowfall, dustColor, runBelts, runLasers, runJump, runTrain, runStorm, runTornadoes;
+
+const hillAt = (x, z) => heightAt(track, x, z);     // yokuşlu haritada zeminin yüksekliği
+const flatGround = ground.geometry;
 
 // pist bantları (merkez çizgisinden ofsetli şeritler)
 function bandMesh(o1, o2, y, colorAt) {
   const n = track.n, { px, pz, nx, nz } = track;
-  const pos = new Float32Array(n * 18), col = new Float32Array(n * 18);
+  // yokuşta geniş bantlar enine de bölünür ki zemine otursun
+  const strips = track.hills.length ? Math.ceil(Math.abs(o2 - o1) / 2.5) : 1;
+  const pos = new Float32Array(n * 18 * strips), col = new Float32Array(n * 18 * strips);
   const c = new THREE.Color();
   for (let i = 0; i < n; i++) {
     const j = (i + 1) % n;
@@ -74,13 +87,16 @@ function bandMesh(o1, o2, y, colorAt) {
       const w = Math.sign(o) * Math.min(Math.abs(o), track.edge[k]);
       return [px[k] + nx[k] * w, pz[k] + nz[k] * w];
     };
-    const a = at(i, o1), b = at(i, o2), cc = at(j, o1), d = at(j, o2);
-    const verts = sectionAt(track, i) ? [a, a, a, a, a, a] : [a, b, cc, b, d, cc];
     colorAt(i, c);
-    for (let v = 0; v < 6; v++) {
-      const o = (i * 6 + v) * 3;
-      pos[o] = verts[v][0]; pos[o + 1] = y; pos[o + 2] = verts[v][1];
-      col[o] = c.r; col[o + 1] = c.g; col[o + 2] = c.b;
+    for (let s = 0; s < strips; s++) {
+      const from = lerp(o1, o2, s / strips), to = lerp(o1, o2, (s + 1) / strips);
+      const a = at(i, from), b = at(i, to), cc = at(j, from), d = at(j, to);
+      const verts = sectionAt(track, i) ? [a, a, a, a, a, a] : [a, b, cc, b, d, cc];
+      for (let v = 0; v < 6; v++) {
+        const o = ((i * strips + s) * 6 + v) * 3;
+        pos[o] = verts[v][0]; pos[o + 1] = y; pos[o + 2] = verts[v][1];
+        col[o] = c.r; col[o + 1] = c.g; col[o + 2] = c.b;
+      }
     }
   }
   const g = new THREE.BufferGeometry();
@@ -89,6 +105,7 @@ function bandMesh(o1, o2, y, colorAt) {
   g.computeVertexNormals();
   const m = new THREE.Mesh(g, toon(0xffffff, { vertexColors: true, side: THREE.DoubleSide }));
   m.receiveShadow = true;
+  m.userData.drape = true;                          // köşeleri zemine oturtulur
   level.add(m);
   return m;
 }
@@ -158,7 +175,7 @@ function wallMesh(side) {
     const oi = side * (edgeAt(track, i, side) + 0.3), oj = side * (edgeAt(track, j, side) + 0.3);
     const ax = px[i] + nx[i] * oi, az = pz[i] + nz[i] * oi;
     const bx = px[j] + nx[j] * oj, bz = pz[j] + nz[j] * oj;
-    const gone = sectionAt(track, i) ? 0 : 1;      // bölümlerde duvar yok
+    const gone = sectionAt(track, i) || atCrossing(track, (ax + bx) / 2, (az + bz) / 2) ? 0 : 1;   // bölümlerde ve ray geçişinde duvar yok
     const len = Math.hypot(bx - ax, bz - az);
     q.setFromAxisAngle(up, Math.atan2(bx - ax, bz - az));
     m4.compose(p.set((ax + bx) / 2, H / 2, (az + bz) / 2), q, sc.set(T, H, len + 0.08).multiplyScalar(gone));
@@ -194,6 +211,14 @@ snowfall = theme.snowfall ? createSnowfall(level) : theme.embers ? createEmbers(
 buildSections(level, track);
 runJump = buildJump(level, track);
 rollGumballs = buildGumballs(level, track);
+runTrain = buildRailway(level, track, hillAt);
+runStorm = buildStorm(level, track, scene.fog, THEMES[track.theme].sky.low);
+runTornadoes = buildTornadoes(level, track, hillAt);
+
+// yokuşlu haritada zemin ve üstündeki her şey tepelere oturtulur
+if (ground.geometry !== flatGround) ground.geometry.dispose();
+ground.geometry = track.hills.length ? createGroundGeometry(hillAt) : flatGround;
+if (track.hills.length) drapeLevel(level, hillAt);
 }
 
 // eski haritanın geometri, malzeme ve dokularını bırakır (paylaşılan dış çizgi malzemesi hariç)
@@ -215,7 +240,7 @@ function setTrack(next) {
 setTrack(initialTrack);
 
 /* ===================== efektler ===================== */
-const effects = createEffects(scene, camera);
+const effects = createEffects(scene, camera, hillAt);
 const enginePos = new THREE.Vector3();
 function spawnSmoke(view, count, burst) {
   view.root.updateMatrixWorld();
@@ -229,11 +254,12 @@ const tmpV = new THREE.Vector3(), lookV = new THREE.Vector3();
 
 // ---- arabalar ----
 let views = new Map(); // arabaId → görünüm
-const itemsView = createItemsView(scene);
-const ghosts = createGhosts(scene);
+const itemsView = createItemsView(scene, hillAt);
+const ghosts = createGhosts(scene, hillAt);
 
 function disposeView(v) {
   scene.remove(v.root);
+  if (v.tag) { scene.remove(v.tag.sprite); v.tag.dispose(); }
   v.root.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.material && !o.material.userData.shared) o.material.dispose(); });
 }
 function snapshotCar(v, k) { const p = v.prev; p.x = k.x; p.y = k.y; p.z = k.z; p.heading = k.heading; p.moveDir = k.moveDir; }
@@ -243,6 +269,7 @@ function setCars(cars, meId) {
   for (const v of views.values()) disposeView(v);
   views = new Map(cars.map(car => {
     const v = buildKart(car.color, car.id === meId ? 0xff5a3c : 0xf4f4f4, car.kart.vehicle);
+    v.root.rotation.order = 'YXZ';                  // önce yön, sonra yokuş eğimi
     v.steerVis = 0; v.smokeAcc = 0; v.spin = 0; v.scale = 1; v.teleportSeq = car.kart.teleportSeq;
     v.prev = {}; snapshotCar(v, car.kart);
     v.accel = 0; v.lastSpeed = car.kart.speed; v.pitch = 0; v.pitchVel = 0; v.wasBoost = false;
@@ -281,7 +308,9 @@ function renderKart(v, kart, steer, alpha, dt, offset) {
   const heading = prev.heading + angDiff(kart.heading, prev.heading) * alpha + (offset ? offset.heading : 0);
 
   const y = lerp(prev.y, kart.y, alpha);
-  v.root.position.set(x, y, z);
+  const base = hillAt(x, z);
+  v.root.position.set(x, base + y, z);
+  v.root.rotation.x = tiltAt(hillAt, x, z, heading);
   // zıplayan pist: yere değerken ezilip havada uzar
   const hopping = kart.bounceTimer > 0 && kart.bounceWarn <= 0 && kart.jumpTime <= 0;
   v.body.scale.y = hopping ? 0.75 + Math.min(1, y / 1.4) * 0.4 : 1;
@@ -354,7 +383,7 @@ function renderKart(v, kart, steer, alpha, dt, offset) {
       effects.ember(emberPos, 0, 0, trailColor.set(kart.ringCaught ? 0xffd23f : 0x6ff4ff));
     }
   }
-  return { x, y, z, heading };
+  return { x, y, z, heading, base };
 }
 
 // lastik izi, duman, toz, kıvılcım ve turbo korları
@@ -414,6 +443,11 @@ function render({ cars, me, alpha, dt, steer, maxSpeed, offset, items, lookBack 
       if (isMe) cam.inited = false;
     }
     const pos = renderKart(v, car.kart, isMe ? steer : 0, alpha, dt, isMe ? offset : null);
+    // isim etiketi yalnızca diğer gerçek oyuncularda (botlarda ve kendi arabanda yok)
+    const named = car.human && !isMe;
+    if (named && !v.tag) { v.tag = createNameTag(car.name, car.color); scene.add(v.tag.sprite); }
+    if (v.tag) v.tag.sprite.visible = false;
+    if (named) v.tagAt = { x: pos.x, y: pos.base + pos.y, z: pos.z };
     if (isMe) mine = { pos, v };
   }
   sky.position.set(camera.position.x, 0, camera.position.z);
@@ -429,7 +463,7 @@ function render({ cars, me, alpha, dt, steer, maxSpeed, offset, items, lookBack 
   // sakızlar çarpışmayla aynı saati kullanır (kendi arabanın tahmin edilen saati, kareler arası yumuşatılmış)
   if (me) {
     const clock = me.kart.startClock - (1 - alpha) / 60;
-    rollGumballs(clock); rollSnowballs(clock); runGeysers(clock); dropRocks(clock); tipDominoes(clock); runLasers(clock);
+    rollGumballs(clock); rollSnowballs(clock); runGeysers(clock); dropRocks(clock); tipDominoes(clock); runLasers(clock); runTrain(clock, dt); runTornadoes(clock);
   }
   padTexture.offset.y = (padTexture.offset.y - dt * 2.5) % 1;
   itemsView.update(items, cars, views, dt);
@@ -452,6 +486,7 @@ function render({ cars, me, alpha, dt, steer, maxSpeed, offset, items, lookBack 
   const viewYaw = cam.yaw + (lookBack ? Math.PI : 0);
   const reach = lookBack ? dist * 1.1 : dist, rise = lookBack ? height * 1.75 : height;   // arkayı aracın üstünden görsün
   tmpV.set(x - Math.sin(viewYaw) * reach, rise + lift * 0.6, z - Math.cos(viewYaw) * reach);
+  tmpV.y += hillAt(tmpV.x, tmpV.z);
   // öne alınan kamera gecikmeli izlerse araca yapışır; geriye bakarken doğrudan yerine konur
   if (!cam.inited || lookBack || cam.back !== lookBack) { camera.position.copy(tmpV); cam.inited = true; cam.back = lookBack; }
   camera.position.lerp(tmpV, 1 - Math.exp(-12 * dt));
@@ -459,6 +494,7 @@ function render({ cars, me, alpha, dt, steer, maxSpeed, offset, items, lookBack 
   if (cam.shake > 0) camera.position.add(tmpV.set((Math.random() - 0.5) * cam.shake, (Math.random() - 0.5) * cam.shake, 0));
   const ahead = lookBack ? 11 : 4;                 // geriye bakarken kendi aracın ekranın altında kalır
   lookV.set(x + Math.sin(viewYaw) * ahead, mine.v.spec.lookY + lift * 0.7, z + Math.cos(viewYaw) * ahead);
+  lookV.y += hillAt(lookV.x, lookV.z);
   camera.lookAt(lookV);
   const fov = 68 + speedN * 6 + kart.boostExtra * 18;
   if (Math.abs(camera.fov - fov) > 0.05) { camera.fov = lerp(camera.fov, fov, 1 - Math.exp(-6 * dt)); camera.updateProjectionMatrix(); }
@@ -467,8 +503,15 @@ function render({ cars, me, alpha, dt, steer, maxSpeed, offset, items, lookBack 
   snowfall?.(dt, camera);
 
   // gölge ışığı arabayı takip eder
-  sun.position.set(x + 30, 50, z + 20);
-  sun.target.position.set(x, 0, z);
+  sun.position.set(x + 30, 50 + mine.pos.base, z + 20);
+  sun.target.position.set(x, mine.pos.base, z);
+
+  runStorm(kart, alpha, dt, camera);
+  // kamera yerleştikten sonra: uzaklığa göre solan etiketler
+  for (const car of cars) {
+    const v = views.get(car.id);
+    if (v?.tag && car.human && car !== me) v.tag.place(v.tagAt, v.spec.tagY * v.scale, camera);
+  }
 
   renderer.render(scene, camera);
 }
@@ -507,6 +550,10 @@ return {
   laserBurst(carId) {
     const v = views.get(carId);
     if (v) effects.splash(v.root.position.x, v.root.position.z, 0xff3b6b);
+  },
+  trainBurst(carId) {
+    const v = views.get(carId);
+    if (v) effects.splash(v.root.position.x, v.root.position.z, 0xffc23f);
   },
   lavaBurst(carId) {
     const v = views.get(carId);

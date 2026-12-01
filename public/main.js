@@ -3,7 +3,7 @@ import { createGlitch } from './glitch.js';
 import {
   TUNABLES, F, START, goTime, defaultTuning, clamp, MAPS, cleanMap, createMapTrack,
   RACE, BOTS, makeRoster, createWorld, resetWorld, stepWorld, standings, NEUTRAL_INPUT,
-  VEHICLES, cleanVehicle, vehicleCfg, ITEMS, MECH, DRIVERS,
+  VEHICLES, cleanVehicle, vehicleCfg, ITEMS, MECH, DRIVERS, TRAPS, crossingAt, stormAt,
 } from '/shared/sim.js';
 import { createAudio, isStalled } from './audio.js';
 import { createRenderer } from './render.js';
@@ -106,14 +106,15 @@ const GAME_CODES = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDow
 
 addEventListener('keydown', e => {
   if (e.target instanceof HTMLInputElement && e.target.type === 'text') {
-    if (e.code === 'Enter') { e.preventDefault(); (e.target.id === 'codeInput' ? el('joinBtn') : el('createBtn')).click(); }
+    // davetle gelen oyuncu adını yazıp Enter'a basınca da odaya katılır
+    if (e.code === 'Enter') { e.preventDefault(); (e.target.id === 'codeInput' || invited ? el('joinBtn') : el('createBtn')).click(); }
     return;
   }
   if (!GAME_CODES.has(e.code) || screen !== 'game') return;
   e.preventDefault();
   // kaydırıcı/buton odaktaysa oklar ve Space onları değiştirmesin
   if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
-  if (e.code === 'KeyR' && !e.repeat && !session.online) restartSolo();
+  if (e.code === 'KeyR' && !e.repeat) { if (session.online) askHost('restart'); else restartSolo(); }
   if (e.code === 'KeyH' && !e.repeat) togglePanel();
   if (e.code === 'KeyM' && !e.repeat) { audio.toggleMute(); showVolume(); }
   if (e.code === 'Escape' && !e.repeat) goMenu();
@@ -154,9 +155,17 @@ function showScreen(name) {
 }
 function setMenuError(text) { el('menuError').textContent = text || ''; }
 
-function goMenu(message) {
-  if (socket && room) socket.emit('leave');
+// odadan isteyerek çıkış: saklanan yer de bırakılır
+function leaveRoom() {
+  if (!room && !reconnecting) return;
+  if (socket?.connected) socket.emit('leave');
+  forgetSeat();
   room = null;
+  stopReconnect();
+}
+
+function goMenu(message) {
+  leaveRoom();
   useMap(myMap);
   showMap(myMap);
   useSession(createSoloSession(false));
@@ -197,8 +206,7 @@ const MAX_TANK = Math.max(...Object.values(VEHICLES).map(v => v.tank));
 
 function startSolo() {
   audio.unlock();
-  if (socket && room) socket.emit('leave');
-  room = null;
+  leaveRoom();
   useMap(myMap);
   setPanelMode(false);
   useSession(createSoloSession(true));
@@ -248,18 +256,26 @@ async function connect() {
       useMap(start.map);
       useSession(createOnlineSession({
         track, start, rtt,
-        send: msg => socket.emit('input', msg),
+        send: msg => { if (socket.connected) socket.emit('input', msg); },
         onCorrection: (id, dx, dz, dh, dm) => view.shiftPrevious(id, dx, dz, dh, dm),
       }));
       showScreen('game');
+      resumed = !!start.resume;
+      updateHostButtons();
     });
-    socket.on('snap', snap => { if (session.online) session.onSnapshot(snap); });
+    socket.on('snap', snap => {
+      if (!session.online) return;
+      session.onSnapshot(snap);
+      // yokken yarışı bitirmişsek sonuç ekranı açılır
+      if (resumed) { resumed = false; if (session.me.race.phase === 'finished') showResults(); }
+    });
+    socket.on('replaced', () => { forgetSeat(); room = null; goMenu('Odadaki yerin başka bir pencerede açıldı.'); });
     socket.on('raceEnd', ({ raceId }) => {
       if (!session.online || session.raceId !== raceId) return;
       session.end();
       showResults();
     });
-    socket.on('disconnect', () => { if (room) { room = null; goMenu('Sunucu bağlantısı koptu.'); } });
+    socket.on('disconnect', () => { if (room && !reconnecting) startReconnect('Bağlantı koptu, yeniden bağlanılıyor…'); });
   }
   await new Promise((resolve, reject) => {
     const ok = () => { socket.off('connect_error', fail); resolve(); };
@@ -286,19 +302,123 @@ async function enterRoom(event, data) {
   socket.timeout(5000).emit(event, { ...data, vehicle: myVehicle, map: myMap }, (err, reply) => {
     if (err) setMenuError('Sunucu yanıt vermedi.');
     else if (!reply.ok) setMenuError(reply.error);
+    else saveSeat(reply);
   });
 }
+
+/* ---------- yeniden bağlanma ---------- */
+// oda kodu ve gizli anahtar yalnızca bu sekmede tutulur (sayfa yenilenince geri dönmek için)
+const SEAT_KEY = 'kartProto.seat';
+const RECONNECT_MS = 75000;         // sunucu yeri 60 sn saklar; kopmayı geç fark etme payıyla
+let seat = null, reconnecting = null, resumed = false;
+function saveSeat({ code, token }) {
+  seat = { code, token };
+  try { sessionStorage.setItem(SEAT_KEY, JSON.stringify(seat)); } catch (e) { /* yoksay */ }
+}
+function forgetSeat() {
+  seat = null;
+  try { sessionStorage.removeItem(SEAT_KEY); } catch (e) { /* yoksay */ }
+}
+function stopReconnect() { reconnecting = null; el('netBanner').hidden = true; }
+
+async function startReconnect(message) {
+  if (!seat) { room = null; goMenu('Sunucu bağlantısı koptu.'); return; }
+  const attempt = reconnecting = {};
+  const until = performance.now() + RECONNECT_MS;
+  setText(el('netText'), message);
+  el('netBanner').hidden = false;
+  keys.clear();
+  let error = 'Sunucuya yeniden bağlanılamadı.';
+  while (reconnecting === attempt && performance.now() < until) {
+    try {
+      await connect();
+      if (reconnecting !== attempt) return;
+      const reply = await socket.timeout(5000).emitWithAck('rejoin', seat);
+      if (reconnecting !== attempt) return;
+      if (reply.ok) { stopReconnect(); return; }
+      error = reply.error;
+      break;
+    } catch (e) { await new Promise(done => setTimeout(done, 1500)); }
+  }
+  if (reconnecting !== attempt) return;
+  forgetSeat();
+  stopReconnect();
+  room = null;
+  goMenu(error);
+}
+
+// sayfa yenilendiyse odaya geri dön (kopyalanan sekme yeri elinden almasın diye yalnızca yenilemede)
+function resumeAfterReload() {
+  if (invited || performance.getEntriesByType('navigation')[0]?.type !== 'reload') return;
+  try { seat = JSON.parse(sessionStorage.getItem(SEAT_KEY)); } catch (e) { seat = null; }
+  if (seat) startReconnect('Odaya geri dönülüyor…');
+}
+
+/* ---------- oda sahibinin yarış içi düğmeleri ---------- */
+const HOST_ACTIONS = {
+  restart: { button: 'restartBtn', ask: 'Yarışı baştan başlatmak için<small>tekrar R ya da düğmeye bas</small>' },
+  toLobby: { button: 'allLobbyBtn', ask: 'Herkesi lobiye döndürmek için<small>düğmeye tekrar bas</small>' },
+};
+const CONFIRM_MS = 2500;
+let pending = null;                 // onay bekleyen işlem
+const isHost = () => !!room && room.hostId === room.youId;
+// kazara basılmasın diye iki kez istenir
+function askHost(action) {
+  if (reconnecting || !isHost() || room.state !== 'racing') return;
+  if (pending?.action === action && performance.now() < pending.until) { pending = null; socket.emit(action); }
+  else pending = { action, until: performance.now() + CONFIRM_MS };
+  updateHostButtons();
+}
+function updateHostButtons() {
+  el('hostBtns').hidden = !(session?.online && isHost() && room.state === 'racing');
+  if (pending && performance.now() >= pending.until) pending = null;
+  for (const [action, a] of Object.entries(HOST_ACTIONS)) {
+    const btn = el(a.button);
+    setText(btn, pending?.action === action ? 'Emin misin? Tekrar bas' : btn.dataset.label);
+  }
+}
+for (const [action, a] of Object.entries(HOST_ACTIONS)) {
+  el(a.button).dataset.label = el(a.button).textContent;
+  el(a.button).addEventListener('click', e => { e.currentTarget.blur(); askHost(action); });
+}
+el('netCancel').addEventListener('click', () => goMenu());
 
 // yarışçı listesi: renk, yarışta alacağı aracın rengidir; boş yerler botla dolacaksa öyle yazar
 function showPlayers() {
   const rows = room.players.map((p, k) =>
     `<li class="${p.id === room.youId ? 'me' : ''}" style="--car:${hex(DRIVERS[k].color)}"><i></i><span class="who">${esc(p.name)}${p.id === room.youId ? ' (sen)' : ''}</span>`
-    + `<small>${VEHICLES[cleanVehicle(p.vehicle)].name}</small>${p.id === room.hostId ? '<b>Oda sahibi</b>' : ''}${p.racing ? '<b class="racing">Yarışta</b>' : ''}</li>`);
+    + `<small>${VEHICLES[cleanVehicle(p.vehicle)].name}</small>${p.id === room.hostId ? '<b>Oda sahibi</b>' : ''}${p.away ? '<b class="away">Bağlantı koptu</b>' : p.racing ? '<b class="racing">Yarışta</b>' : ''}</li>`);
   while (rows.length < DRIVERS.length) rows.push(`<li class="empty"><i></i><span class="who">${room.bots ? 'Bot' : 'Boş yer'}</span></li>`);
   el('playerList').innerHTML = rows.join('');
 }
 
+/* ---------- davet linki: .../?oda=ABCDE ---------- */
+let invited = false;
+// davet görünümü: kod hazır dolu, "Katıl" ana düğme
+function showInvite(code) {
+  invited = !!code;
+  const note = el('inviteNote');
+  note.hidden = !invited;
+  note.parentElement.classList.toggle('invited', invited);
+  note.textContent = invited ? `${code} odasına davet edildin. Takma adını yazıp Katıl'a bas.` : '';
+  el('joinBtn').classList.toggle('primary', invited);
+  el('createBtn').classList.toggle('primary', !invited);
+}
+function readInvite() {
+  const url = new URL(location.href);
+  if (!url.searchParams.has('oda')) return;
+  const code = url.searchParams.get('oda').trim().toUpperCase();
+  // adres temizlenir: sayfa yenilenince eski davet geri gelmesin
+  url.searchParams.delete('oda');
+  history.replaceState(null, '', url);
+  if (!/^[A-Z0-9]{5}$/.test(code)) { setMenuError('Davet linki hatalı. Oda kodunu elle yazabilirsin.'); return; }
+  codeInput.value = code;
+  showInvite(code);
+  nameInput.focus();
+}
+
 function onRoom(next) {
+  if (invited) showInvite(null);
   const previous = room;
   room = next;
   const host = room.hostId === room.youId;
@@ -314,13 +434,15 @@ function onRoom(next) {
   setText(el('lobbyStatus'), room.state === 'racing' ? 'Yarış sürüyor — bir sonrakinde sen de varsın.'
     : host ? `${room.players.length}/8 oyuncu. Hazır olunca başlat.` : `${room.players.length}/8 oyuncu. Oda sahibi bekleniyor.`);
 
-  const inRace = session.online && screen === 'game';
+  // yeniden bağlanırken eski yarış ekranı bırakılır; yarış sürüyorsa sunucu hemen yeniden gönderir
+  const inRace = session.online && screen === 'game' && !reconnecting;
   if (!inRace) {
     if (useMap(room.map)) useSession(createSoloSession(false)); // lobinin arkasında seçili harita görünür
     if (screen !== 'lobby') showScreen('lobby');
   }
   else if (room.state === 'lobby') { useMap(room.map); useSession(createSoloSession(false)); showScreen('lobby'); }
   else if (previous?.state !== room.state || previous?.hostId !== room.hostId) updateResultButtons();
+  updateHostButtons();
 }
 
 el('createBtn').addEventListener('click', () => enterRoom('create', { name: nameInput.value }));
@@ -341,12 +463,21 @@ el('soloItemsBox').addEventListener('change', e => {
 });
 el('leaveBtn').addEventListener('click', () => goMenu());
 el('menuBtn').addEventListener('click', () => goMenu());
-el('copyCode').addEventListener('click', async e => {
-  const btn = e.currentTarget;
-  try { await navigator.clipboard.writeText(room.code); btn.textContent = 'Kopyalandı ✓'; }
-  catch (err) { btn.textContent = 'Kopyalanamadı'; }
-  setTimeout(() => (btn.textContent = 'Kodu kopyala'), 1400);
-});
+// panoya kopyalar ve sonucu düğmenin üstünde kısa süre gösterir
+function copyButton(id, text, onFail) {
+  const btn = el(id), label = btn.textContent;
+  let timer = 0;
+  btn.addEventListener('click', async () => {
+    const value = text();
+    try { await navigator.clipboard.writeText(value); btn.textContent = 'Kopyalandı ✓'; }
+    catch (err) { btn.textContent = 'Kopyalanamadı'; onFail?.(value); }
+    clearTimeout(timer);
+    timer = setTimeout(() => (btn.textContent = label), 1400);
+  });
+}
+copyButton('copyCode', () => room.code);
+// pano kapalıysa (ör. http üzerinden yerel ağ) link elle kopyalanabilsin diye yazılır
+copyButton('copyLink', () => `${location.origin}/?oda=${room.code}`, link => setText(el('lobbyStatus'), link));
 
 /* ===================== ayar paneli ===================== */
 const valEls = {}, inputs = {};
@@ -512,6 +643,10 @@ function handleEvents(events) {
     if (ev.type === 'domino') view.snowBurst(ev.car);
     if (ev.type === 'domino' && ev.car === session.me.id) { flashText = 'domino devrildi!'; flashTimer = 1.1; view.shake(0.6); }
     if (ev.type === 'laser') view.laserBurst(ev.car);
+    if (ev.type === 'train') view.trainBurst(ev.car);
+    if (ev.type === 'tornado') view.trainBurst(ev.car);
+    if (ev.type === 'tornado' && ev.car === session.me.id) { flashText = 'hortuma kapıldın!'; flashTimer = 1.2; view.shake(0.6); }
+    if (ev.type === 'train' && ev.car === session.me.id) { flashText = 'tren çarptı!'; flashTimer = 1.2; view.shake(0.8); }
     if (ev.type === 'laser' && ev.car === session.me.id) { flashText = 'lazer çarptı!'; flashTimer = 1.1; view.shake(0.55); }
     if (ev.type === 'rock') view.rockBurst(ev.car);
     if (ev.type === 'rock' && ev.car === session.me.id) { flashText = 'kaya çarptı!'; flashTimer = 1.1; view.shake(0.65); }
@@ -532,7 +667,27 @@ function handleEvents(events) {
 }
 
 /* ===================== HUD ===================== */
-let missileBeep = 0;
+let missileBeep = 0, bellTimer = 0, crossingWarned = false, gustTimer = 0;
+// yakındaki fırtına; near: bölümün içinde 1, yaklaşırken artar
+function nearStorm(kart) {
+  const s = track.storm;
+  if (!s) return null;
+  const ahead = (s.from - kart.trackIdx + track.n) % track.n;
+  const near = kart.trackIdx > s.from && kart.trackIdx < s.to ? 1 : clamp(1 - ahead / 90, 0, 1);
+  if (!near) return null;
+  return { ...stormAt(s, kart.startClock - goTime()), near };
+}
+// yakındaki kapanan geçit; near: ses yüksekliği, ahead: sürücünün önünde ve yakın
+function nearCrossing(kart) {
+  for (const c of track.crossings) {
+    if (crossingAt(track.rail, c, kart.startClock - goTime()).state === 'clear') continue;
+    const dx = kart.x - c.x, dz = kart.z - c.z, distance = Math.hypot(dx, dz);
+    if (distance > 90) continue;
+    const along = dx * c.tx + dz * c.tz;
+    return { near: clamp(1.15 - distance / 90, 0.15, 1), ahead: along < -TRAPS.train.barrier.before && along > -60 };
+  }
+  return null;
+}
 const glitch = createGlitch(el('glitch'), el('c'));
 const countdownEl = el('countdown');
 const spdEl = el('spd'), barEl = el('bar'), barPctEl = el('barPct'), statusEl = el('status');
@@ -562,6 +717,18 @@ function updateHud(dt) {
   if (countdownEl.className !== cls) countdownEl.className = cls;
 
   flashTimer = Math.max(0, flashTimer - dt);
+  const closing = screen === 'game' ? nearCrossing(kart) : null;
+  if (closing) {
+    if (!crossingWarned) audio.horn(closing.near);
+    bellTimer -= dt;
+    if (bellTimer <= 0) { audio.bell(closing.near); bellTimer = 0.38; }
+  } else bellTimer = 0;
+  crossingWarned = !!closing;
+  const storm = screen === 'game' ? nearStorm(kart) : null;
+  if (storm?.state === 'blow') {
+    gustTimer -= dt;
+    if (gustTimer <= 0) { audio.gust(storm.near * storm.strength); gustTimer = 0.28; }
+  }
   // peşindeki güdümlü füze: yazı ve yaklaştıkça sıklaşan uyarı sesi
   const incoming = screen === 'game' && session.world.items?.hazards.find(h => h.type === 'missile' && h.target === session.me.id);
   if (incoming) {
@@ -569,9 +736,15 @@ function updateHud(dt) {
     if (missileBeep <= 0) { audio.warn(); missileBeep = clamp(Math.hypot(incoming.x - kart.x, incoming.z - kart.z) / 260, 0.09, 0.7); }
   } else missileBeep = 0;
   let html = '';
+  if (pending) updateHostButtons();   // onay süresi dolunca yazılar eski haline döner
   if (screen !== 'game') html = '';
+  else if (pending) html = `<span style="color:var(--yellow)">${HOST_ACTIONS[pending.action].ask}</span>`;
   else if (incoming) html = '<span style="color:#ff3b6b">FÜZE GELİYOR!</span>';
   else if (kart.reverseTimer > 0) html = `<span style="color:#ff6ad5">KONTROLLER TERS!</span><small>${Math.ceil(kart.reverseTimer)}</small>`;
+  else if (closing?.ahead && !(flashTimer > 0)) html = '<span style="color:#ffd23f">TREN GELİYOR!<small>bekle ya da rampadan uç</small></span>';
+  else if (storm && storm.near > 0.4 && !(flashTimer > 0) && (storm.state === 'warn' || storm.strength > 0.05)) {
+    html = `<span style="color:#ffb45a">${storm.state === 'warn' ? 'KUM FIRTINASI GELİYOR!' : 'KUM FIRTINASI!'}<small>rüzgar ${storm.dir > 0 ? 'sağa →' : '← sola'} itiyor</small></span>`;
+  }
   else if (kart.bounceTimer > 0) html = `<span style="color:#7aa2ff">${kart.bounceWarn > 0 ? 'PİST ZIPLAYACAK!' : 'ZIPLAYAN PİST!'}</span>`;
   else if (isStalled(kart)) html = '<span style="color:#ff5a3c">MOTOR PATLADI</span>';
   else if (kart.bigActive) html = '<span style="color:var(--accent)">TURBO!</span>';
@@ -718,6 +891,26 @@ function drawMapBase() {
   }
   g.strokeStyle = '#ffffff'; g.lineWidth = 4; // dominolar
   for (const o of track.dominoes) { g.beginPath(); g.moveTo(...spot(o.ax, o.az)); g.lineTo(...spot(o.bx, o.bz)); g.stroke(); }
+  if (track.storm) { // kum fırtınası bölümü
+    g.beginPath();
+    for (let i = track.storm.from; i < track.storm.to; i++) g[i > track.storm.from ? 'lineTo' : 'moveTo'](...spot(track.px[i], track.pz[i]));
+    g.strokeStyle = '#e39a4a'; g.lineWidth = track.roadHalf * 2 * k; g.setLineDash([6, 4]); g.stroke(); g.setLineDash([]);
+  }
+  g.strokeStyle = '#ffe2b0'; g.lineWidth = 4; g.setLineDash([2, 4]); // hortum geçitleri
+  for (const o of track.tornadoes) {
+    g.beginPath(); g.moveTo(...spot(o.x - o.nx * track.roadHalf, o.z - o.nz * track.roadHalf));
+    g.lineTo(...spot(o.x + o.nx * track.roadHalf, o.z + o.nz * track.roadHalf)); g.stroke();
+  }
+  g.setLineDash([]);
+  if (track.rail) { // tren yolu ve rampalar
+    const x = mapView.ox + track.rail.x * k, zs = track.crossings.map(c => c.z);
+    const from = mapView.oz + (Math.min(...zs) - 18) * k, to = mapView.oz + (Math.max(...zs) + 18) * k;
+    g.strokeStyle = '#2b1c14'; g.lineWidth = 7; g.beginPath(); g.moveTo(x, from); g.lineTo(x, to); g.stroke();
+    g.strokeStyle = '#ffd9a0'; g.lineWidth = 3; g.setLineDash([3, 4]); g.beginPath(); g.moveTo(x, from); g.lineTo(x, to); g.stroke(); g.setLineDash([]);
+    const R = TRAPS.train.ramp;
+    g.fillStyle = '#ffd23f';
+    for (const c of track.crossings) { g.beginPath(); g.arc(...spot(c.x - c.tx * R.before + c.nx * R.lane, c.z - c.tz * R.before + c.nz * R.lane), 4, 0, Math.PI * 2); g.fill(); }
+  }
   g.fillStyle = '#4ff2ff'; // hız pedleri
   for (const p of track.pads || []) { g.beginPath(); g.arc(mapView.ox + p.x * k, mapView.oz + p.z * k, 4.5, 0, Math.PI * 2); g.fill(); }
 }
@@ -751,7 +944,8 @@ function frame(now) {
   const dt = Math.min(0.1, Math.max(0, (now - last) / 1000));
   last = now;
   const input = readInput();
-  handleEvents(session.update(dt, input, view.snapshot));
+  const frozen = !!reconnecting && session.online;   // bağlantı yokken yarış ekranı donar
+  handleEvents(frozen ? [] : session.update(dt, input, view.snapshot));
   view.render({
     cars: session.world.cars, me: session.me, alpha: session.alpha, dt,
     items: session.world.items,
@@ -759,12 +953,16 @@ function frame(now) {
     lookBack: screen === 'game' && keys.has('KeyQ'),     // yalnızca kamera: sunucuya gitmez
   });
   updateHud(dt);
-  audio.update(session.world.cars, session.me, input, screen === 'game' && session.running);
+  audio.update(session.world.cars, session.me, input, screen === 'game' && session.running && !frozen);
   drawMinimap();
   requestAnimationFrame(frame);
 }
 
 goMenu();
+readInvite();
+resumeAfterReload();
+// yenilemeden sonra ses ilk tuş ya da tıklamayla açılır
+for (const type of ['keydown', 'pointerdown']) addEventListener(type, () => audio.unlock(), { once: true });
 requestAnimationFrame(frame);
 
 // hata ayıklama / test için

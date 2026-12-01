@@ -121,6 +121,11 @@ export function createAudio() {
 
     beep() { tone(440, 0.22, { vol: 0.22 }); },
     warn() { if (ctx) tone(1250, 0.07, { type: 'square', vol: 0.11, to: 1150 }); },
+    // kum fırtınasının uğultusu (kısa aralıklarla yinelenir)
+    gust(level) { if (ctx && level > 0.02) burst(0.55, 420 + Math.random() * 260, { vol: 0.22 * level, to: 900, type: 'bandpass', q: 0.7 }); },
+    // hemzemin geçit zili ve tren düdüğü; near: 0 uzak … 1 dibinde
+    bell(near) { if (ctx) { tone(988, 0.22, { type: 'triangle', vol: 0.16 * near }); tone(1976, 0.12, { vol: 0.07 * near }); } },
+    horn(near) { if (ctx) for (const delay of [0, 0.55]) for (const f of [233, 294, 370]) tone(f, 0.45, { type: 'sawtooth', vol: 0.07 * near, delay }); },
     go() { tone(880, 0.5, { vol: 0.25 }); },
     onEvent(ev, mine) {
       if (!ctx) return;
@@ -164,6 +169,8 @@ export function createAudio() {
       if (ev.type === 'leap') { tone(520, 0.25, { type: 'triangle', vol: 0.2, to: 1040 }); burst(0.3, 800, { vol: 0.25, to: 200 }); }
       if (ev.type === 'rock') { burst(0.5, 900, { vol: 0.55, to: 60 }); tone(75, 0.45, { type: 'square', vol: 0.28, to: 32 }); }
       if (ev.type === 'spring') { tone(170, 0.45, { type: 'square', vol: 0.12, to: 760 }); tone(340, 0.4, { type: 'sine', vol: 0.28, to: 1100 }); }
+      if (ev.type === 'train') { burst(0.6, 1400, { vol: 0.6, to: 80 }); tone(90, 0.5, { type: 'square', vol: 0.3, to: 30 }); }
+      if (ev.type === 'tornado') { burst(0.8, 300, { vol: 0.5, to: 2600, type: 'bandpass', q: 1.5 }); tone(180, 0.6, { type: 'sine', vol: 0.2, to: 700 }); }
       if (ev.type === 'laser') { tone(1400, 0.3, { type: 'sawtooth', vol: 0.18, to: 180 }); burst(0.35, 4200, { vol: 0.35, to: 900, type: 'bandpass', q: 2 }); }
       if (ev.type === 'domino') { burst(0.25, 2200, { vol: 0.45, to: 300 }); tone(210, 0.22, { type: 'square', vol: 0.24, to: 80 }); tone(150, 0.25, { type: 'square', vol: 0.2, to: 60, delay: 0.09 }); }
       if (ev.type === 'respawn') tone(440, 0.3, { type: 'triangle', vol: 0.18, to: 880 });

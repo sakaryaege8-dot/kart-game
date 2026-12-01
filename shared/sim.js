@@ -267,6 +267,36 @@ MAPS.space = {
   // lazer kapıları: phase = açık şerit sırasının kaçıncı adımından başladığı
   lasers: [{ at: 0.10, phase: 0 }, { at: 0.84, phase: 2 }],
 };
+
+// Çöl Kasabası: x = 60 hizası alt ve üst düzlükte tren raylarına ayrılmıştır; sağda kanyon, üstte açık çöl
+const DESERT_CORNERS = [
+  [-150, -120, 35],                    // 0: start düzlüğüne giriş
+  [ 150, -120, 40],                    // 1: kasaba caddesinin sonu
+  [ 150,  -50, 30],                    // 2-5: kanyon virajları
+  [ 100,  -15, 30],
+  [ 100,   35, 30],
+  [ 155,   75, 30],
+  [ 155,  125, 30],                    // 6-7: uzun açık çöl düzlüğü
+  [-150,  125, 40],
+  [-150,   40, 30],                    // 8-10: starta dönüş kıvrımı
+  [-110,  -10, 30],
+  [-150,  -60, 30],
+];
+const DESERT_PADS = [{ at: 0.05 }, { at: 0.40 }, { at: 0.70 }, { at: 0.93 }];
+const DESERT_BOXES = [0.17, 0.47, 0.63, 0.86];
+MAPS.desert = {
+  name: 'Çöl Kasabası', corners: DESERT_CORNERS, start: [-70, -120], record: 'desert8',
+  pads: DESERT_PADS, boxRows: DESERT_BOXES, theme: 'desert',
+  // yumuşak tepeler (dünya konumunda): biri kanyonda, biri açık çölde; tren hizasından (x = 60) ve pedlerden uzakta
+  hills: [{ x: 100, z: 10, radius: 50, height: 3 }, { x: -55, z: 125, radius: 50, height: 3 }],
+  // tren yolu: x hizasında z boyunca; tren from'dan +z yönüne gider, ilk turu delay sn sonra başlar,
+  // |z| > tunnel olan yerde tünelin içindedir
+  rail: { x: 60, from: -275, delay: 7, tunnel: 232 },
+  // kum fırtınası: açık çöl düzlüğünde (from–to), ilki delay sn sonra
+  storm: { from: 0.545, to: 0.705, delay: 17 },
+  // yolu enine gezen kum hortumları: phase = salınımın neresinden başladığı (0–1)
+  tornadoes: [{ at: 0.235, phase: 0 }, { at: 0.755, phase: 0.35 }, { at: 0.895, phase: 0.7 }],
+};
 const DEFAULT_MAP = 'meadow';
 const cleanMap = id => Object.hasOwn(MAPS, id) ? id : DEFAULT_MAP;
 
@@ -362,6 +392,26 @@ function createTrack(pts, { roadHalf, wallDist }) {
   return { n, px, pz, tx, tz, nx, nz, roadHalf, wallDist, query };
 }
 
+// Yokuşlar: pist verisinin parçası. Yükseklik yalnızca konuma bağlıdır; sürüşte yalnızca son hızı etkiler.
+const HILL = { speed: 0.1 };             // en dik yerde çıkarken bu pay kadar yavaş, inerken hızlı
+function heightAt(track, x, z) {
+  let h = 0;
+  for (const o of track.hills || []) {
+    const d = Math.hypot(x - o.x, z - o.z);
+    if (d < o.radius) h += o.height * 0.5 * (1 + Math.cos(Math.PI * d / o.radius));
+  }
+  return h;
+}
+// yön açısı boyunca diklik: -1 (en dik iniş) … +1 (en dik çıkış)
+function steepness(track, x, z, dir) {
+  let s = 0;
+  for (const o of track.hills || []) {
+    const dx = x - o.x, dz = z - o.z, d = Math.hypot(dx, dz);
+    if (d > 1e-6 && d < o.radius) s -= Math.sin(Math.PI * d / o.radius) * (dx * Math.sin(dir) + dz * Math.cos(dir)) / d;
+  }
+  return clamp(s, -1, 1);
+}
+
 // Sürüş mekanikleri (rüzgar koridoru, hız pedi, turboyla itme). enabled: false → hepsi kapalı.
 const MECH = {
   enabled: true,
@@ -430,6 +480,17 @@ const TRAPS = {
   // lazer kapısı: üç şeritten (sol, orta, sağ; sınır lane) yalnızca biri açıktır. Açık şerit hold sn'de bir sırayla (seq)
   // yan şeride geçer; son warn sn uyarı verir. Kapalı şeritten geçen speedKeep payına yavaşlayıp kısa süre sersemler.
   laser: { lane: 3, hold: 2.4, warn: 0.9, seq: [-1, 0, 1, 0], half: 0.8, speedKeep: 0.4, stun: 0.6, immune: 1.5 },
+  // tren: period sn'de bir geçer. Geçitte warn sn önceden uyarı başlar, bariyer (yolun yalnızca sağ yarısı) lower sn'de
+  // iner. zone: geçidin trene kapalı sayıldığı yarı genişlik. Çarpan geri savrulur. ramp: sol şeritte, en az minSpeed
+  // hızla üstünden geçeni trenin üzerinden uçurur (turbo gerekmez); before: raydan kaç birim önce
+  train: { period: 16, speed: 34, length: 40, half: 2.3, zone: 11, warn: 3, lower: 0.8, raise: 0.6, speedKeep: 0.15, stun: 0.9, immune: 1.8,
+    barrier: { before: 6, thick: 0.5, from: 0.6 }, ramp: { lane: -4.8, half: 2.8, before: 13, length: 6, minSpeed: 15 } },
+  // kum fırtınası: period sn'de bir blow sn eser (başta ve sonda ramp sn'de güçlenip diner), warn sn önceden uyarılır.
+  // Rüzgar aracı yana en çok push birim/sn kaydırır (yön bir sağa bir sola); sürüşün kendisi değişmez.
+  // edge: bölümün başında ve sonunda rüzgarın tam güce ulaştığı pist noktası sayısı
+  storm: { period: 15, blow: 9, ramp: 1.2, warn: 2.5, push: 6.5, edge: 18 },
+  // kum hortumu: merkezden en çok swing kadar uzaklaşır, bir gidiş geliş period sn. Yakalanan araç dönerek havalanır
+  tornado: { radius: 2.3, swing: 6.5, period: 5.5, speedKeep: 0.35, stun: 0.9, immune: 1.7 },
   ice: { grip: 1.0, brake: 0.3, accel: 0.6, drag: 0.2, response: 3.2, turn: 1.15, sway: 0.5, swayStep: 0.11 },
 };
 const createLasers = (track, spots = []) => spots.map(({ at, phase }) => {
@@ -628,6 +689,96 @@ function createDominoes(track, spots = []) {
     const [ax, az] = point(side * D.base), [bx, bz] = point(side * (D.base - D.length));
     return { i, side, phase, ax, az, bx, bz, from: i - 8, to: i + 8, edge: D.edge };
   });
+}
+// hemzemin geçitler: pistin tren yolunu kestiği noktalar
+function createCrossings(track, rail) {
+  const list = [];
+  if (!rail) return list;
+  for (let i = 0; i < track.n; i++) {
+    const j = (i + 1) % track.n, a = track.px[i] - rail.x, b = track.px[j] - rail.x;
+    if ((a < 0) === (b < 0)) continue;
+    list.push({ i, x: rail.x, z: track.pz[i], tx: track.tx[i], tz: track.tz[i], nx: track.nx[i], nz: track.nz[i] });
+  }
+  return list;
+}
+const wrap = (v, m) => ((v % m) + m) % m;
+const createTornadoes = (track, spots = []) => spots.map(({ at, phase }) => {
+  const i = Math.round(track.n * at);
+  return { i, phase, x: track.px[i], z: track.pz[i], tx: track.tx[i], tz: track.tz[i], nx: track.nx[i], nz: track.nz[i] };
+});
+// hortumun yarış saatine göre yeri; d merkezden yana uzaklık
+function tornadoAt(o, time) {
+  const T = TRAPS.tornado, d = T.swing * Math.sin(TAU * (time / T.period + o.phase));
+  return { x: o.x + o.nx * d, z: o.z + o.nz * d, d };
+}
+function hitTornadoes(s, track, events) {
+  const T = TRAPS.tornado;
+  if (s.immuneTimer > 0) return;
+  for (const o of track.tornadoes || []) {
+    const p = tornadoAt(o, s.startClock - goTime());
+    if (Math.hypot(s.x - p.x, s.z - p.z) > T.radius + vehicleOf(s.vehicle).wallRadius) continue;
+    s.speed *= T.speedKeep;
+    Object.assign(s, { stunTimer: T.stun, immuneTimer: T.stun + T.immune, popTimer: TRAPS.geyser.pop, drifting: false, bigActive: false, miniTimer: 0 });
+    events.push({ type: 'tornado' });
+  }
+}
+const createStorm = (track, spec) => spec ? { from: Math.round(track.n * spec.from), to: Math.round(track.n * spec.to), delay: spec.delay } : null;
+// fırtınanın yarış saatine göre hali: 'calm', 'warn' (yaklaşıyor) ya da 'blow'; strength 0–1,
+// dir rüzgarın ittiği yön (pist normali yönünde +1: sürücünün sağı)
+function stormAt(storm, time) {
+  const S = TRAPS.storm, t = time - storm.delay, u = wrap(t, S.period), cycle = Math.floor(t / S.period);
+  const dirOf = k => wrap(k, 2) === 0 ? 1 : -1;
+  if (cycle >= 0 && u < S.blow) return { state: 'blow', strength: clamp(Math.min(u, S.blow - u) / S.ramp, 0, 1), dir: dirOf(cycle) };
+  const soon = u >= S.period - S.warn && cycle >= -1;
+  return { state: soon ? 'warn' : 'calm', strength: 0, dir: dirOf(cycle + 1) };
+}
+// pist noktasında rüzgarın payı: bölümün dışında 0, kenarlarında yumuşak
+function stormZone(storm, i) {
+  if (!storm || i <= storm.from || i >= storm.to) return 0;
+  return clamp(Math.min(i - storm.from, storm.to - i) / TRAPS.storm.edge, 0, 1);
+}
+// trenin yarış saatine göre yeri: head ön ucu, tail arka ucu (z)
+function trainAt(rail, time) {
+  const T = TRAPS.train, head = rail.from + T.speed * wrap(time - rail.delay, T.period);
+  return { head, tail: head - T.length };
+}
+// geçidin hali: 'clear', 'warn' (zil ve inen bariyer), 'pass' (tren geçiyor); arm: bariyerin inme oranı
+function crossingAt(rail, crossing, time) {
+  const T = TRAPS.train, u = wrap(time - rail.delay, T.period);
+  const enter = (crossing.z - T.zone - rail.from) / T.speed, leave = (crossing.z + T.zone - rail.from + T.length) / T.speed;
+  if (u >= enter && u <= leave) return { state: 'pass', arm: 1, eta: 0 };
+  const eta = wrap(enter - u, T.period);
+  if (eta <= T.warn) return { state: 'warn', arm: clamp((T.warn - eta) / T.lower, 0, 1), eta };
+  return { state: 'clear', arm: clamp(1 - wrap(u - leave, T.period) / T.raise, 0, 1), eta };
+}
+// rampa, bariyer ve tren; araç rampadan havalandıysa true
+function hitCrossings(s, track, events) {
+  const T = TRAPS.train, time = s.startClock - goTime(), r = vehicleOf(s.vehicle).wallRadius;
+  for (const c of track.crossings || []) {
+    const dx = s.x - c.x, dz = s.z - c.z, along = dx * c.tx + dz * c.tz, d = dx * c.nx + dz * c.nz;
+    if (Math.abs(along) > 25 || Math.abs(d) > track.wallDist + 2) continue;
+    const R = T.ramp;
+    if (s.speed >= R.minSpeed && Math.abs(along + R.before) < R.length / 2 && Math.abs(d - R.lane) <= R.half
+      && Math.cos(angDiff(s.heading, Math.atan2(c.tx, c.tz))) > 0.7) {
+      s.trackIdx = track.query(s.x, s.z, s.trackIdx).idx;
+      spring(s, track, events);
+      return true;
+    }
+    const B = T.barrier, off = along + B.before, reach = B.thick + r;
+    if (crossingAt(track.rail, c, time).arm > 0.7 && d > B.from - r && Math.abs(off) < reach) {
+      const toward = off < 0 ? 1 : -1;
+      bounceOff(s, c.tx * toward, c.tz * toward, reach - Math.abs(off), events);
+    }
+    const train = trainAt(track.rail, time), ox = s.x - track.rail.x, wide = T.half + r;
+    if (Math.abs(ox) >= wide || s.z < train.tail - r || s.z > train.head + r) continue;
+    const side = ox >= 0 ? 1 : -1;
+    if (s.immuneTimer > 0) { bounceOff(s, -side, 0, wide - Math.abs(ox), events); continue; }
+    s.x = track.rail.x + side * (wide + 0.4); s.z += 1.5;
+    s.speed *= T.speedKeep;
+    Object.assign(s, { stunTimer: T.stun, immuneTimer: T.stun + T.immune, popTimer: TRAPS.geyser.pop, drifting: false, bigActive: false, miniTimer: 0 });
+    events.push({ type: 'train' });
+  }
+  return false;
 }
 // dominonun yarış saatine göre hali; t: o halde geçen süre, tilt: 0 dik, 1 yerde
 function dominoAt(domino, time) {
@@ -1049,7 +1200,8 @@ function stepKart(s, inp, dt, track, baseCfg) {
   const boosting = forced > 0;
 
   // ---- hız ----
-  const maxNow = cfg.maxSpeed * (s.offroad ? F.offroadSpeedFrac : 1) * (1 + s.boostExtra) * speedMul;
+  s.hill = 1 - HILL.speed * steepness(track, s.x, s.z, s.moveDir);   // botlar da bu çarpanı okur
+  const maxNow = cfg.maxSpeed * (s.offroad ? F.offroadSpeedFrac : 1) * (1 + s.boostExtra) * speedMul * s.hill;
   if (s.speed > maxNow) {
     const decel = speedMul < 1 ? EFFECT.slowedDecel : s.offroad ? F.offroadDecel : F.overspeedDecel;
     s.speed = Math.max(maxNow, s.speed - decel * dt);
@@ -1089,6 +1241,13 @@ function stepKart(s, inp, dt, track, baseCfg) {
     s.x += here.tx * carry * dt; s.z += here.tz * carry * dt;
   }
 
+  // kum fırtınasının rüzgarı aracı yana kaydırır (yeri yalnızca yarış saatine bağlı)
+  const gust = stormZone(track.storm, here.idx);
+  if (gust > 0) {
+    const wind = stormAt(track.storm, s.startClock - goTime()), shift = wind.dir * wind.strength * gust * TRAPS.storm.push * dt;
+    s.x += here.nx * shift; s.z += here.nz * shift;
+  }
+
   // ---- devrilmiş şekerler ----
   for (const o of track.canes || []) {
     const ux = o.bx - o.ax, uz = o.bz - o.az;
@@ -1104,6 +1263,7 @@ function stepKart(s, inp, dt, track, baseCfg) {
   hitRocks(s, track, events);
   hitDominoes(s, track, events);
   hitLasers(s, track, events);
+  hitTornadoes(s, track, events);
   // lavın fırlattığı araç kısa bir yay çizer
   if (s.popTimer > 0) {
     s.popTimer = Math.max(0, s.popTimer - dt);
@@ -1128,6 +1288,8 @@ function stepKart(s, inp, dt, track, baseCfg) {
       return events;
     }
   }
+
+  if (hitCrossings(s, track, events)) return events;
 
   // ---- bölümler: yolun bittiği yerde zıpla; boşluğa ya da köprünün dışına çıkan düşer ----
   const c = track.query(s.x, s.z, s.trackIdx);
@@ -1425,6 +1587,16 @@ function botDrive(bot, kart, track, baseCfg, dt, others, portal) {
     if (!there.live || Math.abs(lane - there.lane) > 5.5) continue;
     lane = clamp(there.lane + (there.lane > 0 || (there.lane === 0 && bot.lane < 0) ? -6.5 : 6.5), -7.5, 7.5);
   }
+  // kum hortumu: vardığı anda olacağı yerin öteki yanından geç; zayıf botlar yerini yanlış tahmin eder
+  for (const o of track.tornadoes || []) {
+    const gap = (o.i - i + n + 3) % n - 3;
+    if (gap >= 45) continue;
+    const eta = kart.startClock - goTime() + Math.max(0, gap) / Math.max(10, speed)
+      + Math.sin(o.i * 2.93 + bot.lane * 47.9 + Math.floor(kart.startClock / 9)) * (1.02 - bot.skill) * 4;
+    const there = tornadoAt(o, eta).d;
+    lane = clamp(there > 0 ? there - 7 : there + 7, -7.5, 7.5);
+    break;
+  }
   // düşen kaya: vardığı anda kayanın olacağı şeritten uzak dur
   for (const spot of track.rocks || []) {
     const gap = (spot.i - i + n + 4) % n - 4;
@@ -1506,6 +1678,25 @@ function botDrive(bot, kart, track, baseCfg, dt, others, portal) {
     // usta bot havada boost halkasına kırar, geçince ortaya döner
     if (river.ring && kart.floaty && bot.skill >= 0.94) lane = i < river.ring.i ? river.ring.lane - 1 : 0;
   }
+  // tren geçidi: vardığında tren orada olacaksa usta bot rampadan uçar, diğeri bekler;
+  // yalnızca bariyer inikse soldaki açık yarıdan geçer
+  let waitGap = null;
+  for (const c of track.crossings || []) {
+    const gap = (c.i - i + n) % n;
+    if (gap > 75) continue;
+    const T = TRAPS.train, now = kart.startClock - goTime(), pace = Math.max(10, speed);
+    const at = time => crossingAt(track.rail, c, time);
+    // zayıf botlar zamanlamayı yanlış tahmin eder, ara sıra çarpılır
+    const eta = now + gap / pace + Math.sin(c.i * 4.31 + bot.lane * 57.1 + Math.floor(now / T.period)) * (1.02 - bot.skill) * 4;
+    const danger = [-0.4, -0.15, 0.1, 0.4].some(d => at(eta + d).state === 'pass');
+    const closed = at(eta - T.barrier.before / pace).arm > 0.5;
+    if (bot.waiting === c.i && ![0, 0.4, 0.8, 1.2, 1.6, 2].some(d => at(now + d).state === 'pass')) bot.waiting = null;
+    if (!danger && !closed && bot.waiting !== c.i) continue;
+    const canFly = bot.waiting !== c.i && bot.skill >= 0.9 && speed > T.ramp.minSpeed + 2 && gap > T.ramp.before - 2;
+    const wait = (danger || bot.waiting === c.i) && !canFly && gap > T.barrier.before + 1;
+    if (wait) { bot.waiting = c.i; waitGap = gap; }
+    lane = wait ? -1.4 : T.ramp.lane;                    // bekleyen rampanın yanında durur
+  }
   const t = (i + (slalom ? 7 : look)) % n;               // slalomda yakına bakılır
   // göl kestirmesi: usta botlar deliklerin arasından geçer
   const lake = track.lake;
@@ -1575,9 +1766,16 @@ function botDrive(bot, kart, track, baseCfg, dt, others, portal) {
   if (narrow || slippery || slalom || squeeze) bot.turbo = false;
   inp.turbo = bot.turbo;
 
-  const cap = Math.min(allowed, cfg.maxSpeed * bot.skill * (1 + kart.boostExtra));
+  const cap = Math.min(allowed, cfg.maxSpeed * bot.skill * (1 + kart.boostExtra) * (kart.hill ?? 1));
   inp.throttle = speed < (slalom || squeeze ? cfg.maxSpeed * 0.85 : Infinity) && speed < (shortcut ? Math.min(cap, cfg.maxSpeed * 0.94) : cap);   // gölde biraz temkinli
   inp.brake = speed > allowed + 3;
+  if (waitGap !== null) {                               // bariyerin gerisinde durur (geri vitese geçmeden)
+    const stop = Math.sqrt(1.2 * F.brake * Math.max(0, waitGap - 9));
+    inp.throttle = speed < stop;
+    inp.brake = speed > stop && speed > 3;
+    inp.turbo = bot.turbo = inp.drift = false;
+    bot.stuckTime = 0;
+  }
   return inp;
 }
 
@@ -1781,6 +1979,11 @@ function createMapTrack(id) {
   track.barriers = createBarriers(track, map.barriers);
   track.dominoes = createDominoes(track, map.dominoes);
   track.edge = createEdge(track);
+  track.hills = map.hills || [];
+  track.rail = map.rail || null;
+  track.crossings = createCrossings(track, track.rail);
+  track.storm = createStorm(track, map.storm);
+  track.tornadoes = createTornadoes(track, map.tornadoes);
   return track;
 }
 const createDefaultTrack = () => createMapTrack(DEFAULT_MAP);
@@ -1791,7 +1994,7 @@ const decodeInput = b => ({ throttle: !!(b & 1), brake: !!(b & 2), steer: (b & 4
 
 export { ITEMS, ITEM, EFFECT } from './items.js';
 export {
-  MECH, createPads, TRAPS, inCaramel, inIce, beltAt, laserAt, airFlight, inLake, holeAt, gumballAt, snowballAt, geyserAt, rockAt, dominoAt, JUMP, sectionAt, edgeAt,
+  HILL, heightAt, steepness, trainAt, crossingAt, stormAt, stormZone, tornadoAt, MECH, createPads, TRAPS, inCaramel, inIce, beltAt, laserAt, airFlight, inLake, holeAt, gumballAt, snowballAt, geyserAt, rockAt, dominoAt, JUMP, sectionAt, edgeAt,
   VEHICLES, vehicleOf, cleanVehicle, vehicleCfg,
   encodeInput, decodeInput,
   TUNABLES, F, START, goTime, defaultTuning, TAU, clamp, lerp, angDiff,

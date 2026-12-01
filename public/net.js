@@ -9,12 +9,13 @@ const TARGET_MARGIN = 5;     // girdilerimiz sunucunun bu kadar tick önünde va
 const INTERP_TICKS = 6;      // diğer arabalar ~100 ms geriden gösterilir
 const SNAP_DISTANCE = 6;     // bundan büyük düzeltme yumuşatılmaz
 // bunlar kendi arabamız için tahminden gelir; sunucudaki kopyaları yok sayılır
-const PREDICTED_EVENTS = new Set(['pad', 'mini', 'big', 'startBoost', 'blowup', 'go', 'driftStart', 'wall', 'caramel', 'ice', 'belt', 'gumball', 'snow', 'lava', 'rock', 'domino', 'laser', 'ramp', 'ring', 'leap', 'spring', 'bounce', 'land', 'fall', 'respawn']);
+const PREDICTED_EVENTS = new Set(['pad', 'mini', 'big', 'startBoost', 'blowup', 'go', 'driftStart', 'wall', 'caramel', 'ice', 'belt', 'gumball', 'snow', 'lava', 'rock', 'domino', 'laser', 'train', 'tornado', 'ramp', 'ring', 'leap', 'spring', 'bounce', 'land', 'fall', 'respawn']);
 
 export function createOnlineSession({ track, start, rtt, send, onCorrection }) {
   const cfg = defaultTuning();
   const world = createWorld(track, start.roster, 1, { items: start.items });
   const me = world.cars[start.carId];
+  const names = new Map(start.roster.filter(r => r.human).map(r => [r.id, r.name]));
   const history = new Map();               // tick → girdi
   const snaps = [];                        // sunucu paketleri (ara değerleme için)
   let pendingEvents = [];
@@ -101,13 +102,14 @@ export function createOnlineSession({ track, start, rtt, send, onCorrection }) {
       for (const car of world.cars) {
         const data = snap.cars[car.id];
         if (data.b && car.human) { car.human = false; car.name += ' (bot)'; }
+        else if (!data.b && !car.human && names.has(car.id)) { car.human = true; car.name = names.get(car.id); } // oyuncu geri döndü
         if (car !== me) Object.assign(car.race, data.r);
       }
       if (snap.it) world.items = snap.it;
       reconcile(snap);
       for (const e of snap.ev) {
         const mine = e.car === me.id || e.other === me.id;
-        if (e.type.startsWith('item') || (e.type === 'bump' ? mine : e.car === me.id ? !PREDICTED_EVENTS.has(e.type) : e.type === 'blowup' || e.type === 'fall' || e.type === 'snow' || e.type === 'lava' || e.type === 'rock' || e.type === 'domino' || e.type === 'laser')) pendingEvents.push(e);
+        if (e.type.startsWith('item') || (e.type === 'bump' ? mine : e.car === me.id ? !PREDICTED_EVENTS.has(e.type) : e.type === 'blowup' || e.type === 'fall' || e.type === 'snow' || e.type === 'lava' || e.type === 'rock' || e.type === 'domino' || e.type === 'laser' || e.type === 'train' || e.type === 'tornado')) pendingEvents.push(e);
       }
     },
 

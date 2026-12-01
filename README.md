@@ -23,7 +23,9 @@ Sonra `http://localhost:5173` adresini aç. Aynı ağdaki cihazlar, sunucunun ya
 
 ## Oynanış
 
-- **Online:** biri oda kurar, diğerleri 5 harfli kodla katılır (en çok 8 kişi, boş yerlere bot).
+- **Online:** biri oda kurar, diğerleri davet linkiyle ya da 5 harfli kodla katılır (en çok 8 kişi, boş yerlere bot). Diğer oyuncuların adı araçlarının üstünde görünür.
+- **Yeniden bağlanma:** bağlantısı kopan ya da sayfayı yenileyen oyuncunun yeri 60 sn saklanır; o sırada arabasını bot sürer.
+- **Çöl Kasabası:** yokuşlar, rampayla üstünden uçulabilen tren geçitleri, kum fırtınası ve kum hortumları.
 - **Tek başına:** botlarla antrenman; sürüş ayar kaydırıcıları yalnızca burada.
 
 | Tuş | İşlev |
@@ -34,7 +36,7 @@ Sonra `http://localhost:5173` adresini aç. Aynı ağdaki cihazlar, sunucunun ya
 | Space | Drift (0,7 sn sonra bırakınca mini turbo) |
 | Shift | Turbo (bar en az %50 iken) |
 | E | Eşya kullan |
-| R | Yeniden başlat (tek başına) |
+| R | Yeniden başlat (tek başına; online'da oda sahibi iki kez basar) |
 | M / H / Esc | Ses / panel / menü |
 
 Geri sayımda "2" sırasında gaza basıp GO'ya kadar tutarsan süper kalkış, "3" sırasında basarsan motor patlar.

@@ -46,7 +46,7 @@ export function createGlitch(overlay, game) {
 }
 
 // yolda beliren sahte araçlar: yalnızca ekranı bozulan oyuncu görür, çarpışmaz
-export function createGhosts(scene) {
+export function createGhosts(scene, ground) {
   let cars = [];
   const clear = () => {
     for (const c of cars) {
@@ -71,7 +71,8 @@ export function createGhosts(scene) {
       for (const c of cars) {
         c.wait -= dt;
         if (c.wait <= 0) { c.wait = 0.25 + Math.random() * 0.55; c.ahead = 9 + Math.random() * 22; c.side = (Math.random() - 0.5) * 14; }
-        c.view.root.position.set(k.x + forward.x * c.ahead + forward.y * c.side, 0, k.z + forward.y * c.ahead - forward.x * c.side);
+        const x = k.x + forward.x * c.ahead + forward.y * c.side, z = k.z + forward.y * c.ahead - forward.x * c.side;
+        c.view.root.position.set(x, ground(x, z), z);
         c.view.root.rotation.y = k.heading;
         c.view.root.visible = Math.random() > 0.2;
       }

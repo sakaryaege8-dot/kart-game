@@ -6,9 +6,9 @@ import { toon, bake } from './toon.js';
 // Model ölçüleri: flame (egzoz alevi), engine (duman), spark (drift kıvılcımı), wheelRadius,
 // cam (takip mesafesi/yüksekliği/bakış yüksekliği), roll (kayarken dışa yatma), lean (virajda içe yatma)
 export const MODEL_SPECS = {
-  car:   { flameX: [0.26, -0.26], flameY: 0.72, flameZ: -1.75, engine: [1.0, -1.3], sparks: [[0.98, -1.45], [-0.98, -1.45]], tracks: [[0.98, -0.95], [-0.98, -0.95]], tireWidth: 0.44, wheelRadius: 0.32, camDist: 7, camHeight: 3.1, lookY: 1.2, roll: 0.35, lean: 0 },
-  moto:  { flameX: [0.27], flameY: 0.62, flameZ: -1.5, engine: [0.9, -0.8], sparks: [[0, -1.35]], tracks: [[0, -1.05]], tireWidth: 0.3, wheelRadius: 0.45, camDist: 6.2, camHeight: 2.8, lookY: 1.2, roll: 0, lean: 0.9 },
-  truck: { flameX: [0.75, -0.75], flameY: 0.7, flameZ: -2.75, engine: [2.1, 1.6], sparks: [[1.35, -2.1], [-1.35, -2.1]], tracks: [[1.3, -1.85], [-1.3, -1.85]], tireWidth: 0.5, wheelRadius: 0.5, camDist: 9, camHeight: 4.6, lookY: 2.3, roll: 0.18, lean: 0 },
+  car:   { flameX: [0.26, -0.26], flameY: 0.72, flameZ: -1.75, engine: [1.0, -1.3], sparks: [[0.98, -1.45], [-0.98, -1.45]], tracks: [[0.98, -0.95], [-0.98, -0.95]], tireWidth: 0.44, wheelRadius: 0.32, tagY: 2.7, camDist: 7, camHeight: 3.1, lookY: 1.2, roll: 0.35, lean: 0 },
+  moto:  { flameX: [0.27], flameY: 0.62, flameZ: -1.5, engine: [0.9, -0.8], sparks: [[0, -1.35]], tracks: [[0, -1.05]], tireWidth: 0.3, wheelRadius: 0.45, tagY: 3, camDist: 6.2, camHeight: 2.8, lookY: 1.2, roll: 0, lean: 0.9 },
+  truck: { flameX: [0.75, -0.75], flameY: 0.7, flameZ: -2.75, engine: [2.1, 1.6], sparks: [[1.35, -2.1], [-1.35, -2.1]], tracks: [[1.3, -1.85], [-1.3, -1.85]], tireWidth: 0.5, wheelRadius: 0.5, tagY: 4.4, camDist: 9, camHeight: 4.6, lookY: 2.3, roll: 0.18, lean: 0 },
 };
 
 const DARK = 0x2b3050, GREY = 0xaab3c9, CHROME = 0xe6ecfa, SUIT = 0xffffff, GLASS = 0x8fe3ff,
