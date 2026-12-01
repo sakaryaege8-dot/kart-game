@@ -1,11 +1,12 @@
 import * as THREE from 'three';
-import { F, TAU, MECH, JUMP, TRAPS, sectionAt, edgeAt, inLake, clamp, lerp, angDiff } from '/shared/sim.js';
+import { F, TAU, MECH, JUMP, TRAPS, sectionAt, edgeAt, inLake, clamp, lerp, angDiff, airFlight } from '/shared/sim.js';
 import { isStalled } from './audio.js';
 import { createItemsView } from './items-view.js';
 import { toon, createSky } from './toon.js';
 import { THEMES } from './themes.js';
-import { buildTraps, buildSections, buildGumballs, buildIce, buildLake, buildSnowballs, buildGeysers, buildRocks } from './traps.js';
+import { buildTraps, buildSections, buildGumballs, buildIce, buildLake, buildSnowballs, buildGeysers, buildRocks, buildBelts, buildLasers } from './traps.js';
 import { createEmbers } from './volcano.js';
+import { buildStation, createStars, buildJump } from './space.js';
 import { buildTables, buildBarriers, buildDominoes } from './toys.js';
 import { createSnowfall } from './ice.js';
 import { createScenery } from './scenery.js';
@@ -56,10 +57,11 @@ function paintTheme(theme) {
   sky.userData.paint(theme.sky);
   scene.fog.color.set(theme.sky.low);
   skyLight.groundColor.set(theme.bounce || 0x7fb85c);  // yerden yansıyan ışık
+  ground.visible = !theme.space;                       // uzayda zemin yok, pistin altında istasyon güvertesi var
 }
 
 // haritaya bağlı her şey (pist, duvarlar, çevre) bu grupta; harita değişince yeniden kurulur
-let track, RH, level, scenery, roadSurface, padTexture, rollGumballs, rollSnowballs, runGeysers, dropRocks, bobSprings, tipDominoes, snowfall, dustColor;
+let track, RH, level, scenery, roadSurface, padTexture, rollGumballs, rollSnowballs, runGeysers, dropRocks, bobSprings, tipDominoes, snowfall, dustColor, runBelts, runLasers, runJump;
 
 // pist bantları (merkez çizgisinden ofsetli şeritler)
 function bandMesh(o1, o2, y, colorAt) {
@@ -171,10 +173,14 @@ function wallMesh(side) {
 wallMesh(1);
 wallMesh(-1);
 
+if (theme.space) buildStation(level, track);
+
 // ağaçlar, tribünler, start kapısı, tepeler ve süsler
 scenery = createScenery(level, track, theme);
 buildTraps(level, track);
 buildIce(level, track);
+runBelts = buildBelts(level, track);
+runLasers = buildLasers(level, track);
 buildLake(level, track);
 rollSnowballs = buildSnowballs(level, track);
 runGeysers = buildGeysers(level, track);
@@ -183,8 +189,10 @@ buildTables(level, track);
 bobSprings = buildBarriers(level, track);
 tipDominoes = buildDominoes(level, track);
 dustColor = theme.dust;
-snowfall = theme.snowfall ? createSnowfall(level) : theme.embers ? createEmbers(level) : null;  // havada uçuşanlar
+// havada uçuşanlar (uzayda: kameranın çevresindeki yıldızlar ve gezegen)
+snowfall = theme.snowfall ? createSnowfall(level) : theme.embers ? createEmbers(level) : theme.space ? createStars(level) : null;
 buildSections(level, track);
+runJump = buildJump(level, track);
 rollGumballs = buildGumballs(level, track);
 }
 
@@ -216,7 +224,7 @@ function spawnSmoke(view, count, burst) {
 }
 
 /* ===================== kamera ===================== */
-const cam = { yaw: 0, shake: 0, inited: false };
+const cam = { yaw: 0, shake: 0, inited: false, air: 0 };
 const tmpV = new THREE.Vector3(), lookV = new THREE.Vector3();
 
 // ---- arabalar ----
@@ -247,6 +255,14 @@ function setCars(cars, meId) {
       line.position.set(x, y, 0); v.wind.add(line);
     }
     v.wind.visible = false; v.root.add(v.wind);
+    // düşük yerçekiminde tekerlerden çıkan mavi itki alevi
+    v.thrust = new THREE.Group(); v.thrust.visible = false;
+    const thrustMaterial = new THREE.MeshBasicMaterial({ color: 0x6ff4ff, transparent: true, opacity: 0.75, depthWrite: false, blending: THREE.AdditiveBlending });
+    for (const [x, z] of v.spec.tracks.flatMap(([x, z]) => [[x, z], [x, -z]])) {
+      const jet = new THREE.Mesh(new THREE.ConeGeometry(0.34, 1.7, 10).rotateX(Math.PI).translate(0, -0.85, 0), thrustMaterial);
+      jet.position.set(x, 0.25, z); v.thrust.add(jet);
+    }
+    v.root.add(v.thrust); v.floatAcc = 0;
     scene.add(v.root);
     return [car.id, v];
   }));
@@ -294,7 +310,7 @@ function renderKart(v, kart, steer, alpha, dt, offset) {
   v.pitchVel += ((clamp(-v.accel * 0.0025, -0.07, 0.07) - v.pitch) * 140 - v.pitchVel * 13) * step;
   v.pitch += v.pitchVel * step;
   // havada burun önce kalkar, inerken öne eğilir; düşerken devrilir
-  const air = kart.jumpTime > 0 ? -0.22 * Math.cos(Math.PI * kart.jumpTime / (kart.sprung ? TRAPS.spring.time : JUMP.time))
+  const air = kart.jumpTime > 0 ? -0.22 * Math.cos(Math.PI * kart.jumpTime / airFlight(kart).time)
     : kart.fallTimer > 0 ? (JUMP.fallTime - kart.fallTimer) * 1.1 : 0;
   v.body.rotation.x = v.pitch * (spec.lean ? 0.5 : 1) + air;
   const rumble = Math.sin(performance.now() / 38 + v.root.id) * 0.012 * clamp(Math.abs(kart.speed) / 25, 0, 1);
@@ -327,11 +343,22 @@ function renderKart(v, kart, steer, alpha, dt, offset) {
   else if (kart.driftTime >= F.miniMinTime) v.sparkMat.color.set(0x4fb6ff);
   else v.sparkMat.color.set(0xffe08a);
   emitDriving(v, kart, x, z, dt, showSparks, boosting);
+  const floating = !!kart.floaty && kart.jumpTime > 0;
+  v.thrust.visible = floating;
+  if (floating) {
+    for (const jet of v.thrust.children) jet.scale.set(1, 0.7 + Math.random() * 0.6, 1);
+    v.floatAcc += dt * 60;                                       // arkada ışık izi (halkayı yakaladıysa altın rengi)
+    for (; v.floatAcc >= 1; v.floatAcc -= 1) for (const side of [1, -1]) {
+      v.root.updateMatrixWorld();
+      v.root.localToWorld(emberPos.set(side * 0.9, 0.4, -1.4));
+      effects.ember(emberPos, 0, 0, trailColor.set(kart.ringCaught ? 0xffd23f : 0x6ff4ff));
+    }
+  }
   return { x, y, z, heading };
 }
 
 // lastik izi, duman, toz, kıvılcım ve turbo korları
-const emberPos = new THREE.Vector3();
+const emberPos = new THREE.Vector3(), trailColor = new THREE.Color();
 function emitDriving(v, kart, x, z, dt, drifting, boosting) {
   const spec = v.spec, yaw = v.root.rotation.y, sin = Math.sin(yaw), cos = Math.cos(yaw), s = v.scale;
   if (kart.jumpTime > 0 || kart.fallTimer > 0) { v.trail = []; if (!boosting) return; }
@@ -397,10 +424,12 @@ function render({ cars, me, alpha, dt, steer, maxSpeed, offset, items, lookBack 
   ghosts.update(me, dt);
   scenery.update(dt);
   bobSprings(dt);
+  runBelts(dt);
+  runJump(dt, cars);
   // sakızlar çarpışmayla aynı saati kullanır (kendi arabanın tahmin edilen saati, kareler arası yumuşatılmış)
   if (me) {
     const clock = me.kart.startClock - (1 - alpha) / 60;
-    rollGumballs(clock); rollSnowballs(clock); runGeysers(clock); dropRocks(clock); tipDominoes(clock);
+    rollGumballs(clock); rollSnowballs(clock); runGeysers(clock); dropRocks(clock); tipDominoes(clock); runLasers(clock);
   }
   padTexture.offset.y = (padTexture.offset.y - dt * 2.5) % 1;
   itemsView.update(items, cars, views, dt);
@@ -416,7 +445,9 @@ function render({ cars, me, alpha, dt, steer, maxSpeed, offset, items, lookBack 
   if (!cam.inited) { cam.yaw = targetYaw; }
   cam.yaw += angDiff(targetYaw, cam.yaw) * (1 - Math.exp(-5 * dt));
   const speedN = clamp(Math.abs(kart.speed) / maxSpeed, 0, 1.6);
-  const dist = mine.v.spec.camDist + speedN * 1.2, height = mine.v.spec.camHeight;
+  // süzülürken kamera geri ve yukarı çekilip manzarayı gösterir, inince yumuşakça döner
+  cam.air = lerp(cam.air, kart.floaty && kart.jumpTime > 0 ? 1 : 0, 1 - Math.exp(-3.5 * dt));
+  const dist = mine.v.spec.camDist + speedN * 1.2 + cam.air * 4.5, height = mine.v.spec.camHeight + cam.air * 2.2;
   // geriye bakış: tuş basılıyken kamera aracın önüne geçip arkayı gösterir; geçiş anında kaymadan atlar
   const viewYaw = cam.yaw + (lookBack ? Math.PI : 0);
   const reach = lookBack ? dist * 1.1 : dist, rise = lookBack ? height * 1.75 : height;   // arkayı aracın üstünden görsün
@@ -463,11 +494,19 @@ return {
     if (!v) return;
     const { x, z } = v.root.position, q = track.query(x, z);
     const type = sectionAt(track, q.idx)?.type;
-    effects.splash(x, z, inLake(track, q.idx, q.d) ? 0x8fdcff : type === 'river' ? 0xff7a1f : type === 'bridge' ? 0xff6f9f : 0x7a431f);
+    effects.splash(x, z, inLake(track, q.idx, q.d) ? 0x8fdcff : type === 'river' ? (sectionAt(track, q.idx).space ? 0x6ff4ff : 0xff7a1f) : type === 'bridge' ? 0xff6f9f : 0x7a431f);
   },
   rockBurst(carId) {
     const v = views.get(carId);
     if (v) effects.splash(v.root.position.x, v.root.position.z, 0x8a7078);
+  },
+  landBurst(carId) {
+    const v = views.get(carId);
+    if (v) effects.splash(v.root.position.x, v.root.position.z, 0x6ff4ff);
+  },
+  laserBurst(carId) {
+    const v = views.get(carId);
+    if (v) effects.splash(v.root.position.x, v.root.position.z, 0xff3b6b);
   },
   lavaBurst(carId) {
     const v = views.get(carId);

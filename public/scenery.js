@@ -8,6 +8,7 @@ import { plantCandy } from './candy.js';
 import { plantIce } from './ice.js';
 import { plantVolcano, createCrater } from './volcano.js';
 import { plantToys, buildRoom } from './toys.js';
+import { plantSpace } from './space.js';
 
 const TAU = Math.PI * 2;
 const DARK = 0x2b3050, WHITE = 0xffffff, RED = 0xff4d5e, YELLOW = 0xffd23f, BLUE = 0x2f8cff, WOOD = 0xa8693a;
@@ -142,6 +143,7 @@ export function createScenery(scene, track, theme) {
         parts.push(box(0.5, 6.2, 0.5, x, 3.1, -ROWS * 0.8 - 0.2, DARK), box(0.35, 4.2, 6.6, x, 2.1, -0.1, roofColor));
       }
       for (let k = 0; k < 9; k++) parts.push(box(LENGTH / 9 + 0.04, 0.35, 4.6, (k - 4) * LENGTH / 9, 6.3, -ROWS * 0.8 + 1.7, k % 2 ? WHITE : roofColor, 0.1));
+      if (theme.space) parts.push(box(LENGTH + 2.4, 1.2, ROWS * 1.6 + 3, 0, -0.75, 0, DARK, 0.3));   // boşlukta duran tribün tabanı
       stand.add(bake(parts, 0.07));
       scene.add(stand);
       stand.updateMatrixWorld();
@@ -250,6 +252,7 @@ export function createScenery(scene, track, theme) {
   }
 
   /* ---- bitkiler ve kayalar ---- */
+  let floating = null;                                           // uzayda süzülenleri oynatan fonksiyon
   {
     // duvar dışında, süslerle çakışmayan rastgele yerler; near/far: duvara uzaklık aralığı
     const places = (count, near, far, size, extra = () => ({})) => {
@@ -263,7 +266,9 @@ export function createScenery(scene, track, theme) {
       return list;
     };
     const tall = () => ({ tall: 0.85 + rnd() * 0.4 });
-    if (candy) {
+    if (theme.space) {
+      floating = plantSpace({ scene, part, box, cylinder, scatter, places, bake, rnd });
+    } else if (candy) {
       plantCandy({ part, cylinder, scatter, places, tall });
     } else if (track.theme === 'ice') {
       plantIce({ part, cylinder, scatter, places, tall });
@@ -289,7 +294,7 @@ export function createScenery(scene, track, theme) {
     const flower = new THREE.InstancedMesh(new THREE.OctahedronGeometry(0.22), new THREE.MeshBasicMaterial({ color: 0xffffff }), 600);
     const color = new THREE.Color();
     let k = 0;
-    for (const patch of places(60, 1.8, 25, [1, 1])) {
+    for (const patch of places(theme.flowers.length ? 60 : 0, 1.8, 25, [1, 1])) {
       const tint = pick(theme.flowers);
       for (let f = 0; f < 10; f++) {
         const x = patch.x + (rnd() - 0.5) * 3.5, z = patch.z + (rnd() - 0.5) * 3.5;
@@ -303,7 +308,7 @@ export function createScenery(scene, track, theme) {
 
   /* ---- ufuktaki tepeler ve karlı dağlar (oda içindeki haritada yerine duvarlar) ---- */
   if (theme.indoors) buildRoom(scene, cx, cz, reach);
-  else {
+  else if (!theme.space) {
     const hill = new THREE.SphereGeometry(1, 24, 12, 0, TAU, 0, Math.PI / 2);
     const greens = theme.hills.map(color => toon(color));
     const rock = toon(theme.peak), snow = toon(theme.cap);
@@ -332,7 +337,7 @@ export function createScenery(scene, track, theme) {
   /* ---- sıcak hava balonları ---- */
   const balloons = [];
   {
-    for (let i = 0; i < 5; i++) {
+    for (let i = 0; i < (theme.space ? 0 : 5); i++) {
       const color = FESTIVE[i % FESTIVE.length], parts = [part(new THREE.SphereGeometry(5, 20, 16).scale(1, 1.15, 1), color)];
       parts.push(part(new THREE.TorusGeometry(4.95, 0.45, 8, 28).rotateX(Math.PI / 2), WHITE, 0, 0.4, 0));
       parts.push(cylinder(2.2, 0.9, 2.4, 0, -5.9, 0, color), box(1.8, 1.4, 1.8, 0, -8.8, 0, WOOD));
@@ -352,6 +357,7 @@ export function createScenery(scene, track, theme) {
     update(dt) {
       time += dt;
       smoke?.(dt);
+      floating?.(dt);
       moveCrowd(time); waveFlags(time);
       for (const b of balloons) { b.mesh.position.y = b.y + Math.sin(time * 0.5 + b.phase) * 2.5; b.mesh.rotation.y += dt * 0.08; }
     },

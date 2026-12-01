@@ -1,7 +1,8 @@
 // Pist tuzaklarının görünümü: devrilmiş şeker kamışları ve karamel göletleri (yerleri pist verisinden).
 import * as THREE from 'three';
-import { gumballAt, snowballAt, geyserAt, rockAt, goTime, TRAPS } from '/shared/sim.js';
+import { gumballAt, snowballAt, geyserAt, rockAt, laserAt, goTime, TRAPS } from '/shared/sim.js';
 import { toon, bake, addOutline } from './toon.js';
+import { DECK, THICK } from './space.js';
 
 const RIVER = {
   river: [0xff5a14, 0xffd23f], jump: [0x5a2c12, 0x77401f], bridge: [0xd62a68, 0xee4f86] };   // çikolata nehri / çilek sosu
@@ -375,6 +376,17 @@ export function buildSections(level, track) {
   const heading = i => Math.atan2(tx[i], tz[i]);
   const block = (w, h, d, color) => new THREE.Mesh(new THREE.BoxGeometry(w, h, d), toon(color));
   for (const s of track.sections) {
+    if (s.space) {                       // uzay boşluğu: yüzey yok; güvertenin kesik uçları ve geçiş
+      for (const i of [s.from, s.to]) {
+        const width = (track.wallDist + DECK) * 2;
+        const face = block(width, THICK, 1.1, 0x2c3468); face.position.set(px[i], -THICK / 2, pz[i]); face.rotation.y = heading(i);
+        const strip = new THREE.Mesh(new THREE.BoxGeometry(width, 0.12, 0.45), new THREE.MeshBasicMaterial({ color: 0x6ff4ff }));
+        strip.position.set(px[i], 0.05, pz[i]); strip.rotation.y = heading(i);
+        level.add(face, strip);
+      }
+      buildCrossing(level, track, s);
+      continue;
+    }
     // nehir
     const half = track.wallDist + 0.8, positions = [], colors = [], c = new THREE.Color();
     const hot = new THREE.Color(RIVER.river[1]), crust = new THREE.Color(0x7a1a10);
@@ -444,7 +456,7 @@ export function buildSections(level, track) {
   }
 }
 
-// lav nehrinin üstü: sarı-siyah rampa, dar taş köprü, yüzen kayalar ve yol gösteren tabela
+// lav nehrinin (ya da uzay boşluğunun) üstü: çizgili rampa, dar köprü, yol gösteren tabela; lavda yüzen kayalar
 function buildCrossing(level, track, s) {
   const { ramp, bridge } = s, R = TRAPS.river;
   const at = (i, o) => [track.px[i] + track.nx[i] * o, track.pz[i] + track.nz[i] * o];
@@ -458,11 +470,11 @@ function buildCrossing(level, track, s) {
   const start = s.from - R.rampLength;
   const point = (i, o, up) => { const [x, z] = at(i, o); return [x, up ? 0.08 + R.rampHeight * (i - start) / R.rampLength : 0.08, z]; };
   for (let i = start; i < s.from; i++) {
-    const color = (i - start) % 2 ? 0x2f2029 : 0xffc22e;
+    const color = s.space ? ((i - start) % 2 ? 0x2b3050 : 0x6ff4ff) : (i - start) % 2 ? 0x2f2029 : 0xffc22e;
     quad(point(i, ramp.lane - ramp.half, true), point(i, ramp.lane + ramp.half, true), point(i + 1, ramp.lane - ramp.half, true), point(i + 1, ramp.lane + ramp.half, true), color);
-    for (const o of [ramp.lane - ramp.half, ramp.lane + ramp.half]) quad(point(i, o, false), point(i, o, true), point(i + 1, o, false), point(i + 1, o, true), 0x6a4a52);
+    for (const o of [ramp.lane - ramp.half, ramp.lane + ramp.half]) quad(point(i, o, false), point(i, o, true), point(i + 1, o, false), point(i + 1, o, true), s.space ? 0x4a5490 : 0x6a4a52);
   }
-  quad(point(s.from, ramp.lane - ramp.half, false), point(s.from, ramp.lane + ramp.half, false), point(s.from, ramp.lane - ramp.half, true), point(s.from, ramp.lane + ramp.half, true), 0x5a3a42);
+  quad(point(s.from, ramp.lane - ramp.half, false), point(s.from, ramp.lane + ramp.half, false), point(s.from, ramp.lane - ramp.half, true), point(s.from, ramp.lane + ramp.half, true), s.space ? 0x3a4278 : 0x5a3a42);
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(stripes.positions, 3));
   geometry.setAttribute('color', new THREE.Float32BufferAttribute(stripes.colors, 3));
@@ -470,10 +482,11 @@ function buildCrossing(level, track, s) {
   const slope = new THREE.Mesh(geometry, toon(0xffffff, { vertexColors: true, side: THREE.DoubleSide }));
   level.add(slope);
   // taş köprü ve kenar taşları
-  const stone = new THREE.DodecahedronGeometry(0.42, 0), edgeColor = toon(0xc9b4ba);
+  const stone = s.space ? new THREE.SphereGeometry(0.28, 10, 8) : new THREE.DodecahedronGeometry(0.42, 0);
+  const edgeColor = s.space ? new THREE.MeshBasicMaterial({ color: 0x6ff4ff }) : toon(0xc9b4ba);
   for (let i = s.from - 1, k = 0; i < s.to + 1; i += 3, k++) {
     const [x, z] = at(i + 1, bridge.lane);
-    const slab = new THREE.Mesh(new THREE.BoxGeometry(bridge.half * 2 + 0.3, 0.5, 3.05), toon(k % 2 ? 0x6e5c66 : 0x82707a));
+    const slab = new THREE.Mesh(new THREE.BoxGeometry(bridge.half * 2 + 0.3, 0.5, 3.05), toon(s.space ? (k % 2 ? 0x7d88b8 : 0x98a2d0) : k % 2 ? 0x6e5c66 : 0x82707a));
     slab.position.set(x, -0.1, z); slab.rotation.y = heading(i + 1); slab.receiveShadow = true; level.add(slab);
     for (const side of [1, -1]) {
       const [ex, ez] = at(i, bridge.lane + side * (bridge.half + 0.25));
@@ -482,7 +495,7 @@ function buildCrossing(level, track, s) {
   }
   // lavda yüzen kara kayalar (köprü ve rampanın dışında)
   const rock = toon(0x33222a);
-  for (let i = s.from + 3, k = 0; i < s.to - 2; i += 4, k++) {
+  for (let i = s.from + 3, k = 0; !s.space && i < s.to - 2; i += 4, k++) {
     for (const o of [-11.5 + (k % 2) * 1.2, ramp.lane + ramp.half + 2.2 + (k % 3), -1.6 + (k % 2)]) {
       const [x, z] = at(i, o);
       const m = new THREE.Mesh(new THREE.DodecahedronGeometry(0.5 + ((k + Math.abs(o)) % 3) * 0.22, 0), rock);
@@ -492,9 +505,9 @@ function buildCrossing(level, track, s) {
   // tabela: solda köprü, sağda rampa
   const cv = document.createElement('canvas'); cv.width = 512; cv.height = 192;
   const g = cv.getContext('2d');
-  g.fillStyle = '#ffd23f'; g.fillRect(0, 0, 512, 192); g.fillStyle = '#2a1420'; g.fillRect(10, 10, 492, 172);
+  g.fillStyle = s.space ? '#6ff4ff' : '#ffd23f'; g.fillRect(0, 0, 512, 192); g.fillStyle = s.space ? '#141a4a' : '#2a1420'; g.fillRect(10, 10, 492, 172);
   g.textAlign = 'center'; g.textBaseline = 'middle';
-  g.fillStyle = '#ff7a1f'; g.font = '900 52px system-ui, sans-serif'; g.fillText('LAV NEHRİ', 256, 52);
+  g.fillStyle = s.space ? '#6ff4ff' : '#ff7a1f'; g.font = '900 52px system-ui, sans-serif'; g.fillText(s.space ? 'DÜŞÜK YERÇEKİMİ' : 'LAV NEHRİ', 256, 52);
   g.font = '900 46px system-ui, sans-serif';
   g.fillStyle = '#ffffff'; g.fillText('\u25C0 KÖPRÜ', 140, 134);
   g.fillStyle = '#ffd23f'; g.fillText('RAMPA \u25B6', 372, 134);
@@ -560,4 +573,110 @@ export function buildTraps(level, track) {
     }
     level.add(g);
   }
+}
+
+// yürüyen bantlar: yolun üstünde akan oklu şeritler (yeşil ileri, kırmızı geri) ve bölüm başında renkli lambalar.
+// Dönen fonksiyon okları akıtır.
+export function buildBelts(level, track) {
+  if (!track.belts?.length) return () => {};
+  const SPACING = 6;                                            // iki ok arası (pist noktası)
+  const arrows = (base, mark, forward) => {
+    const cv = document.createElement('canvas'); cv.width = cv.height = 64;
+    const g = cv.getContext('2d');
+    g.fillStyle = base; g.fillRect(0, 0, 64, 64);
+    if (!forward) { g.translate(0, 64); g.scale(1, -1); }
+    g.strokeStyle = mark; g.lineWidth = 12;
+    g.beginPath(); g.moveTo(8, 44); g.lineTo(32, 18); g.lineTo(56, 44); g.stroke();
+    const map = new THREE.CanvasTexture(cv); map.colorSpace = THREE.SRGBColorSpace;
+    map.wrapS = map.wrapT = THREE.RepeatWrapping; map.anisotropy = 4;
+    return new THREE.MeshBasicMaterial({ map, side: THREE.DoubleSide });
+  };
+  const fast = arrows('#0f6b45', '#5dffa0', true), slow = arrows('#7a1b3a', '#ff6a7d', false);
+  const { px, pz, nx, nz, roadHalf } = track, gap = TRAPS.belt.gap;
+  const frame = new THREE.MeshBasicMaterial({ color: 0xe9eeff, side: THREE.DoubleSide });
+  const quads = (material, from, to, d1, d2, y, repeat) => {
+    const pos = [], uv = [];
+    for (let i = from; i < to; i++) {
+      const at = (k, d) => [px[k] + nx[k] * d, y, pz[k] + nz[k] * d], v0 = (i - from) / repeat, v1 = (i + 1 - from) / repeat;
+      pos.push(...at(i, d1), ...at(i, d2), ...at(i + 1, d1), ...at(i, d2), ...at(i + 1, d2), ...at(i + 1, d1));
+      uv.push(0, v0, 1, v0, 0, v1, 1, v0, 1, v1, 0, v1);
+    }
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    level.add(new THREE.Mesh(geometry, material));
+  };
+  const post = new THREE.CylinderGeometry(0.16, 0.22, 3.4, 8), lamp = new THREE.SphereGeometry(0.75, 14, 10);
+  const green = new THREE.MeshBasicMaterial({ color: 0x4dff94 }), red = new THREE.MeshBasicMaterial({ color: 0xff4d62 });
+  const metal = toon(0xe9eeff);
+  for (const b of track.belts) {
+    for (const half of [1, -1]) {
+      const side = half * b.side;
+      quads(half > 0 ? fast : slow, b.from, b.to, side * gap, side * roadHalf, 0.075, SPACING);
+      // bölüm başında o yarının duvarında lamba: hangi taraf hızlı, uzaktan okunur
+      const x = px[b.from] + nx[b.from] * side * (track.wallDist + 0.3), z = pz[b.from] + nz[b.from] * side * (track.wallDist + 0.3);
+      const pole = new THREE.Mesh(post, metal); pole.position.set(x, 3, z);
+      const light = new THREE.Mesh(lamp, half > 0 ? green : red); light.position.set(x, 5.2, z);
+      level.add(pole, light);
+    }
+    // bandın iki ucunda açık renk eşik
+    for (const [from, to] of [[b.from - 1, b.from], [b.to, b.to + 1]]) quads(frame, from, to, -roadHalf, roadHalf, 0.078, 1);
+  }
+  const step = Math.hypot(px[1] - px[0], pz[1] - pz[0]) * SPACING, B = TRAPS.belt;
+  return dt => {                                                // oklar aracı taşıdıkları hızla akar
+    fast.map.offset.y = (fast.map.offset.y - dt * B.forward / step) % 1;
+    slow.map.offset.y = (slow.map.offset.y + dt * B.back / step) % 1;
+  };
+}
+
+// lazer kapıları: yolun üstünde kiriş, her şeridin önünde kırmızı ışınlar ve üstünde lamba (yeşil açık, kırmızı kapalı).
+// Değişmeden önce kapanacak şeritte ışınlar titreşir, açılacak şeridin lambası sarı yanıp söner.
+// Dönen fonksiyon yarış saatiyle (çarpışmayla aynı saat) çağrılır.
+export function buildLasers(level, track) {
+  const L = TRAPS.laser, reach = track.wallDist + 0.3;
+  const basic = (color, extra) => new THREE.MeshBasicMaterial({ color, ...extra });
+  const metal = toon(0xe9eeff), dark = toon(0x2b3050);
+  const green = basic(0x4dff94), red = basic(0xff3b5c), yellow = basic(0xffd23f), off = basic(0x39406e);
+  const core = basic(0xff2b55), halo = basic(0xff6a86, { transparent: true, opacity: 0.3, depthWrite: false });
+  const gates = (track.lasers || []).map(gate => {
+    const group = new THREE.Group();
+    group.position.set(gate.x, 0, gate.z); group.rotation.y = Math.atan2(gate.tx, gate.tz);   // yerel x: -normal
+    const add = (geometry, material, x, y, z = 0) => { const m = new THREE.Mesh(geometry, material); m.position.set(x, y, z); group.add(m); return m; };
+    for (const s of [1, -1]) {
+      addOutline(add(new THREE.CylinderGeometry(0.55, 0.75, 6.4, 12), metal, s * reach, 3.2), 0.1);
+      add(new THREE.SphereGeometry(0.7, 14, 10), red, s * reach, 6.8);
+    }
+    addOutline(add(new THREE.BoxGeometry(reach * 2, 0.8, 0.9), dark, 0, 6.2), 0.1);
+    const lanes = [-1, 0, 1].map(lane => {
+      // şeridin pist normali yönündeki sınırları; dış şeritler duvara kadar uzanır
+      const from = lane < 0 ? -reach : lane > 0 ? L.lane : -L.lane, to = lane < 0 ? -L.lane : lane > 0 ? reach : L.lane;
+      const x = -(from + to) / 2, width = to - from - 0.35;
+      const beams = new THREE.Group(); group.add(beams);
+      for (const y of [0.55, 1.35, 2.15]) {
+        for (const [thick, material] of [[0.14, core], [0.46, halo]]) {
+          const m = new THREE.Mesh(new THREE.BoxGeometry(width, thick, thick), material); m.position.set(x, y, 0); beams.add(m);
+        }
+      }
+      for (const edge of [from, to]) {
+        const m = new THREE.Mesh(new THREE.BoxGeometry(0.22, 2.3, 0.3), metal); m.position.set(-edge, 1.35, 0); beams.add(m);
+      }
+      const lampX = lane * -6;
+      const lamps = [0.5, -0.5].map(z => add(new THREE.BoxGeometry(2.6, 1.1, 0.14), red, lampX, 5.25, z));
+      return { lane, beams, lamps };
+    });
+    level.add(group);
+    return { gate, lanes };
+  });
+  return clock => {
+    const time = clock - goTime();
+    for (const { gate, lanes } of gates) {
+      const p = laserAt(gate, time), blink = Math.floor(time * 8) % 2 === 0;
+      for (const { lane, beams, lamps } of lanes) {
+        const open = lane === p.open, closing = p.warn && open && p.next !== lane, opening = p.warn && !open && p.next === lane;
+        beams.visible = !open || (closing && blink && p.t > L.hold - L.warn / 2);
+        const material = closing ? (blink ? red : off) : opening ? (blink ? yellow : off) : open ? green : red;
+        for (const lamp of lamps) lamp.material = material;
+      }
+    }
+  };
 }

@@ -5,7 +5,7 @@ import { io } from 'socket.io-client';
 import { startServer } from '../server/index.js';
 import { createOnlineSession } from '../public/net.js';
 import {
-  MAPS, DEFAULT_MAP, cleanMap, createMapTrack, createDefaultTrack, defaultTuning, createWorld, makeRoster, stepWorld, MECH, ITEM, NEUTRAL_INPUT, JUMP, angDiff, createBot, TRAPS, gumballAt, goTime, botInput, VEHICLES, inIce, inLake, holeAt, edgeAt, snowballAt, geyserAt, rockAt, dominoAt, createKartState, stepKart,
+  MAPS, DEFAULT_MAP, cleanMap, createMapTrack, createDefaultTrack, defaultTuning, createWorld, makeRoster, stepWorld, MECH, ITEM, NEUTRAL_INPUT, JUMP, angDiff, createBot, TRAPS, gumballAt, goTime, botInput, VEHICLES, inIce, inLake, holeAt, edgeAt, snowballAt, geyserAt, rockAt, dominoAt, createKartState, stepKart, beltAt, laserAt,
 } from '../shared/sim.js';
 
 let passed = 0;
@@ -544,6 +544,157 @@ console.log('Yuvarlanan sakız topları');
   ok(hits > 0 && hits < laps * 0.5, 'botlar çoğunlukla kaçıyor, ara sıra yakalanıyor');
 }
 
+console.log('Yürüyen bantlar');
+{
+  const track = createMapTrack('space'), n = track.n, belts = track.belts;
+  ok(belts.length === 4 && createMapTrack('meadow').belts.length === 0, 'Uzay İstasyonu’nda 4 bant bölümü var, Çayır’da yok');
+  ok(belts.every((b, k) => k === 0 || (b.side === -belts[k - 1].side && b.from - belts[k - 1].to >= 12)), 'hızlı taraf her bölümde değişiyor, aralarda geçiş yeri var');
+  const marks = [...track.pads.map(p => p.i), ...track.boxRows.map(r => Math.round(n * r))];
+  ok(belts.every(b => b.from > 60 && b.to < n - 60 && marks.every(i => i < b.from - 8 || i > b.to + 8)), 'start, hız pedi ve eşya kutularıyla çakışmıyor');
+  const road = i => Math.atan2(track.tx[i], track.tz[i]);
+  ok(belts.every(b => Math.abs(angDiff(road(b.to - 1), road(b.from + 1))) < 0.05), 'bantlar dümdüz yolda');
+  const b = belts[0];
+  ok(beltAt(track, b.from + 3, b.side * 4) === 1 && beltAt(track, b.from + 3, -b.side * 4) === -1 && beltAt(track, b.from + 3, 0) === 0
+    && beltAt(track, b.from + 3, b.side * 11) === 0 && beltAt(track, b.from - 3, 4) === 0, 'yarılar doğru yönde; orta şerit ve yol dışı sabit');
+  const run = (d, speed, input, frames = 30) => {
+    const k = createKartState(track, undefined, 'car'), i = b.from + 2;
+    Object.assign(k, { x: track.px[i] + track.nx[i] * d, z: track.pz[i] + track.nz[i] * d, trackIdx: i, heading: road(i), moveDir: road(i), speed, startClock: 10 });
+    const x = k.x, z = k.z, events = [];
+    for (let t = 0; t < frames; t++) events.push(...stepKart(k, { ...NEUTRAL_INPUT, ...input }, dt, track, cfg));
+    return { k, events, gone: (k.x - x) * track.tx[i] + (k.z - z) * track.tz[i] };
+  };
+  const gas = { throttle: true };
+  const mid = run(0, 20, gas), fast = run(b.side * 4.5, 20, gas), slow = run(-b.side * 4.5, 20, gas);
+  ok(fast.gone > mid.gone + 3 && slow.gone < mid.gone - 2, `yarım saniyede ileri bant ${fast.gone.toFixed(1)}, sabit ${mid.gone.toFixed(1)}, geri bant ${slow.gone.toFixed(1)} birim`);
+  ok(Math.abs(fast.k.speed - mid.k.speed) < 0.01 && Math.abs(slow.k.speed - mid.k.speed) < 0.01, 'aracın kendi hızı değişmiyor');
+  ok(fast.events.filter(e => e.type === 'belt' && e.fast).length === 1 && slow.events.filter(e => e.type === 'belt' && !e.fast).length === 1, 'banda girince tek uyarı');
+  ok(Math.abs(run(-b.side * 4.5, 0, {}).gone) < 0.01, 'duran araç geri sürüklenmiyor');
+  let right = 0, total = 0;
+  const world = createWorld(track, makeRoster([], 8, 3), 3);
+  for (let t = 0; t < 60 * 400 && !world.cars.every(c => c.race.phase === 'finished'); t++) {
+    stepWorld(world, {}, dt, track, cfg);
+    for (const c of world.cars) if (c.kart.belt) { total++; if (c.kart.belt > 0) right++; }
+  }
+  console.log(`    botlar bant üstündeki sürenin ileri yarıdaki oranı: %${(right / total * 100).toFixed(0)}`);
+  ok(right / total > 0.65 && right / total < 0.99, 'botlar çoğunlukla ileri yarıda, ara sıra yanlış yarıda');
+}
+
+console.log('Düşük yerçekimi atlayışı');
+{
+  const track = createMapTrack('space'), n = track.n, gap = track.sections[0], R = TRAPS.river, G = TRAPS.gap;
+  const marks = [...track.pads.map(p => p.i), ...track.boxRows.map(f => Math.round(n * f))];
+  ok(track.sections.length === 1 && gap.space && marks.every(i => i < gap.from - R.respawnBack - 5 || i > gap.to + 20)
+    && track.belts.every(b => b.from > gap.to + 40), 'bir boşluk var; kutu, ped ve bantlarla çakışmıyor');
+  const road = i => Math.atan2(track.tx[i], track.tz[i]);
+  ok(Math.abs(angDiff(road(gap.to + G.overshoot), road(gap.from - 30))) < 0.05, 'yaklaşma ve iniş dümdüz yolda');
+  const start = (i, lane, speed, vehicle = 'car') => {
+    const k = createKartState(track, undefined, vehicle);
+    Object.assign(k, { x: track.px[i] + track.nx[i] * lane, z: track.pz[i] + track.nz[i] * lane, trackIdx: i, heading: road(i), moveDir: road(i), speed, startClock: 10 });
+    return k;
+  };
+  const drive = (lane, speed, vehicle = 'car', input = { throttle: true }) => {
+    const k = start(gap.from - 12, lane, speed, vehicle), events = []; let high = 0, air = 0;
+    for (let t = 0; t < 360; t++) {
+      events.push(...stepKart(k, { ...NEUTRAL_INPUT, ...input }, dt, track, cfg)); high = Math.max(high, k.y); if (k.jumpTime > 0) air += dt;
+      if (events.some(e => e.type === 'fall' || e.type === 'respawn' || e.type === 'leap') || k.trackIdx > gap.to + 30) break;
+    }
+    const saw = type => events.some(e => e.type === type);
+    return { k, events, saw, high, air, across: k.trackIdx > gap.to && !saw('fall') };
+  };
+  for (const vehicle of Object.keys(VEHICLES)) {
+    for (const speed of [22, 40]) {
+      const r = drive(gap.ramp.lane, speed, vehicle);
+      ok(r.across && r.saw('leap') && r.high > 6 && r.air > 2.1 && !r.saw('ring'), `${VEHICLES[vehicle].name}: ${speed} hızla ${r.air.toFixed(1)} sn süzülüp karşıya iniyor`);
+    }
+  }
+  // havada yön biraz düzeltilebiliyor ama çok değil
+  const turned = steer => {
+    const k = start(gap.from - 3, gap.ramp.lane, 28);
+    for (let t = 0; t < 12; t++) stepKart(k, { ...NEUTRAL_INPUT, throttle: true }, dt, track, cfg);
+    const before = k.heading;
+    for (let t = 0; t < 60; t++) stepKart(k, { ...NEUTRAL_INPUT, steer }, dt, track, cfg);
+    return Math.abs(angDiff(k.heading, before));
+  };
+  ok(turned(1) > 0.15 && turned(1) < 0.9, `havada bir saniyede ${turned(1).toFixed(2)} rad dönülüyor`);
+  // boost halkası: rampanın sol yarısından girip havada sola kıran yakalar, sonra toparlayıp iner
+  const grab = (speed, vehicle, aim) => {
+    const k = start(gap.from - 12, 1.5, speed, vehicle), events = [];
+    for (let t = 0; t < 420 && !events.some(e => e.type === 'fall' || e.type === 'leap'); t++) {
+      let steer = 0;
+      if (aim && k.floaty) {
+        const j = k.trackIdx + 14, lane = k.trackIdx < gap.ring.i ? gap.ring.lane - 1 : 0;
+        steer = Math.max(-1, Math.min(1, angDiff(Math.atan2(track.px[j] + track.nx[j] * lane - k.x, track.pz[j] + track.nz[j] * lane - k.z), k.heading) * 4));
+      }
+      events.push(...stepKart(k, { ...NEUTRAL_INPUT, throttle: true, steer }, dt, track, cfg));
+    }
+    return { k, events, caught: events.some(e => e.type === 'ring'), landed: events.find(e => e.type === 'leap') };
+  };
+  for (const vehicle of Object.keys(VEHICLES)) {
+    const yes = grab(26, vehicle, true), no = grab(26, vehicle, false);
+    ok(yes.caught && yes.landed?.ring && !no.caught && no.landed && !no.landed.ring, `${VEHICLES[vehicle].name}: havada sola kırınca halkayı yakalayıp iniyor, düz uçunca kaçırıyor`);
+    const top = r => { let best = 0; for (let t = 0; t < 90; t++) { stepKart(r.k, { ...NEUTRAL_INPUT, throttle: true }, dt, track, cfg); best = Math.max(best, r.k.boostExtra); } return best; };
+    const extra = top(yes), plain = top(no);
+    ok(extra > plain + 0.1, `${VEHICLES[vehicle].name}: halka daha güçlü turbo veriyor (+%${Math.round(extra * 100)} / +%${Math.round(plain * 100)})`);
+  }
+  const slow = drive(gap.ramp.lane, 12, 'car', {});
+  ok(slow.saw('ramp') && slow.events.some(e => e.type === 'fall' && e.space), 'yavaşken uzaya düşülüyor');
+  const walk = drive(gap.bridge.lane, 14);
+  ok(walk.across && !walk.saw('ramp'), 'bakım köprüsünden yavaş da olsa geçiliyor');
+  ok(drive(-1, 24).saw('fall') && drive(8.5, 24).saw('fall'), 'rampa ve köprü dışında boşluğa düşülüyor');
+  const back = slow.k;
+  for (let t = 0; t < 600 && !slow.events.some(e => e.type === 'respawn'); t++) slow.events.push(...stepKart(back, NEUTRAL_INPUT, dt, track, cfg));
+  ok(((gap.from - back.trackIdx + n) % n) === R.respawnBack && !back.floaty, 'boşluğun gerisinde yeniden beliriyor');
+  for (const vehicle of Object.keys(VEHICLES)) {
+    const k = start(gap.from - R.respawnBack, gap.ramp.lane, JUMP.respawnSpeed, vehicle), events = [];
+    for (let t = 0; t < 500 && !events.some(e => e.type === 'leap' || e.type === 'fall'); t++) events.push(...stepKart(k, { ...NEUTRAL_INPUT, throttle: true }, dt, track, cfg));
+    ok(events.some(e => e.type === 'leap'), `${VEHICLES[vehicle].name}: yeniden başlayınca rampaya yetecek hıza ulaşıyor`);
+  }
+  let leaps = 0, falls = 0, laps = 0, caught = 0;
+  for (let seed = 1; seed <= 6; seed++) {
+    const world = createWorld(track, makeRoster([], 8, seed), seed);
+    for (let t = 0; t < 60 * 400 && !world.cars.every(c => c.race.phase === 'finished'); t++) for (const e of stepWorld(world, {}, dt, track, cfg)) { if (e.type === 'leap') leaps++; if (e.type === 'fall') falls++; if (e.type === 'ring') caught++; }
+    laps += world.cars.reduce((sum, c) => sum + c.race.lapTimes.length, 0);
+  }
+  console.log(`    botlar: ${laps} turda ${leaps} atlayış, ${caught} halka, ${falls} düşme`);
+  ok(leaps > laps * 0.3 && falls < laps * 0.25, 'botlar iki yolu da kullanıyor, nadiren düşüyor');
+  ok(caught > 0 && caught < leaps, 'usta botlar boost halkasını da alıyor');
+}
+
+console.log('Lazer kapıları');
+{
+  const track = createMapTrack('space'), n = track.n, L = TRAPS.laser, gate = track.lasers[0], gap = track.sections[0];
+  ok(track.lasers.length === 2 && createMapTrack('meadow').lasers.length === 0, 'Uzay İstasyonu’nda 2 lazer kapısı var, Çayır’da yok');
+  const marks = [...track.pads.map(p => p.i), ...track.boxRows.map(f => Math.round(n * f))];
+  ok(track.lasers.every(o => o.i > 60 && o.i < n - 60 && marks.every(i => Math.abs(i - o.i) > 28)
+    && (o.i < gap.from - 60 || o.i > gap.to + 40) && track.belts.every(b => o.i < b.from - 40 || o.i > b.to + 40)), 'kutu, ped, boşluk, bant ve start ile çakışmıyor');
+  const seen = new Set(); let jumps = 0, last = laserAt(gate, 0).open;
+  for (let t = 0; t < L.hold * 8; t += 0.05) { const p = laserAt(gate, t); seen.add(p.open); if (Math.abs(p.open - last) > 1) jumps++; last = p.open; }
+  ok(seen.size === 3 && !jumps, 'açık şerit üçünü de dolaşıyor, hep yan şeride geçiyor');
+  const find = test => { for (let t = 1; t < 60; t += 0.01) if (test(laserAt(gate, t))) return t; };
+  // kapıdan time anında verilen şeritten geçiş
+  const cross = (lane, time, speed = 20, vehicle = 'car') => {
+    const k = createKartState(track, undefined, vehicle), road = Math.atan2(gate.tx, gate.tz), back = speed * 0.1;
+    Object.assign(k, { x: gate.x + gate.nx * lane - gate.tx * back, z: gate.z + gate.nz * lane - gate.tz * back, trackIdx: gate.i - Math.round(back), heading: road, moveDir: road, speed, startClock: goTime() + time - 0.1 });
+    const events = [];
+    for (let t = 0; t < 14; t++) events.push(...stepKart(k, { ...NEUTRAL_INPUT, throttle: true }, dt, track, cfg));
+    return { k, hits: events.filter(e => e.type === 'laser').length };
+  };
+  const middle = find(p => p.open === 0 && p.t > 0.5 && p.t < 0.7);
+  ok(cross(0, middle).hits === 0, 'açık şeritten serbestçe geçiliyor');
+  const bad = cross(6, middle);
+  ok(bad.hits === 1 && cross(-6, middle).hits === 1 && cross(11, middle).hits === 1, 'kapalı şeritlerden (yol kenarı dahil) geçen çarpılıyor, bir kez');
+  ok(bad.k.stunTimer > 0 && bad.k.speed < 12, 'çarpılan yavaşlayıp sersemliyor');
+  for (const speed of [9, 45]) ok(cross(6, middle, speed).hits === 1, `${speed} hızla da ışından kaçılamıyor`);
+  let hits = 0, laps = 0;
+  for (let seed = 1; seed <= 6; seed++) {
+    const world = createWorld(track, makeRoster([], 8, seed), seed);
+    for (let t = 0; t < 60 * 400 && !world.cars.every(c => c.race.phase === 'finished'); t++) for (const e of stepWorld(world, {}, dt, track, cfg)) if (e.type === 'laser') hits++;
+    laps += world.cars.reduce((sum, c) => sum + c.race.lapTimes.length, 0);
+  }
+  console.log(`    botlar: ${laps * 2} kapı geçişinde ${hits} çarpılma`);
+  ok(hits > 0 && hits < laps * 2 * 0.25, 'botlar çoğunlukla açık şeritten geçiyor, ara sıra yakalanıyor');
+}
+
 console.log('Online harita seçimi');
 {
   const server = await startServer({ port: 0, host: '127.0.0.1' });
@@ -642,6 +793,15 @@ console.log('Online harita seçimi');
     const { reached, stats, count } = await drive('toy', track => Math.round(track.n * 0.9), 80, watch);
     console.log(`    masa altında ${underTable.toFixed(1)} sn, yay ${count('spring')}, domino ${count('domino')}, çarpma ${count('wall')}, düzeltme en çok ${stats.maxCorrection.toFixed(2)} birim, sert sıçrama ${stats.hardSnaps}`);
     ok(reached && underTable > 4 && count('spring') >= 1, 'online istemci slalomu, yayları ve dominoları geçiyor');
+    ok(stats.hardSnaps === 0, 'tahmin ile sunucu uyumlu: sert sıçrama yok');
+  }
+  console.log('Online Uzay İstasyonu (gerçek zamanlı, 100 ms gecikme; yaklaşık 1 dakika)');
+  {
+    let onBelt = 0;
+    const watch = (k, track, step) => { if (k.belt) onBelt += step; };
+    const { reached, stats, count } = await drive('space', track => Math.round(track.n * 0.9), 80, watch);
+    console.log(`    bant üstünde ${onBelt.toFixed(1)} sn, atlayış ${count('ramp')}, düşme ${count('fall')}, lazer ${count('laser')}, düzeltme en çok ${stats.maxCorrection.toFixed(2)} birim, sert sıçrama ${stats.hardSnaps}`);
+    ok(reached && onBelt > 1 && count('leap') >= 1, 'online istemci lazerleri, atlayışı ve bantları geçiyor');
     ok(stats.hardSnaps === 0, 'tahmin ile sunucu uyumlu: sert sıçrama yok');
   }
   await slow.close();

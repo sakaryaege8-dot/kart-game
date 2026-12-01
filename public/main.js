@@ -481,15 +481,20 @@ function handleEvents(events) {
     if (ev.type === 'gumball' && ev.car === session.me.id) { flashText = 'sakız çarptı!'; flashTimer = 1.1; view.shake(0.55); }
     if (ev.type === 'snow') view.snowBurst(ev.car);
     if (ev.type === 'snow' && ev.car === session.me.id) { flashText = 'kartopu çarptı!'; flashTimer = 1.1; view.shake(0.55); }
-    if (ev.type === 'leap' && ev.car === session.me.id) { flashText = 'uçtun! turbo'; flashTimer = 0.9; }
+    if (ev.type === 'ring' && ev.car === session.me.id) { flashText = 'boost halkası!'; flashTimer = 1.1; view.shake(0.2); }
+    if (ev.type === 'leap' && ev.car === session.me.id) { flashText = ev.ring ? 'süper turbo!' : 'uçtun! turbo'; flashTimer = 0.9; if (ev.space) view.shake(0.35); }
+    if (ev.type === 'leap' && ev.space) view.landBurst(ev.car);
     if (ev.type === 'domino') view.snowBurst(ev.car);
     if (ev.type === 'domino' && ev.car === session.me.id) { flashText = 'domino devrildi!'; flashTimer = 1.1; view.shake(0.6); }
+    if (ev.type === 'laser') view.laserBurst(ev.car);
+    if (ev.type === 'laser' && ev.car === session.me.id) { flashText = 'lazer çarptı!'; flashTimer = 1.1; view.shake(0.55); }
     if (ev.type === 'rock') view.rockBurst(ev.car);
     if (ev.type === 'rock' && ev.car === session.me.id) { flashText = 'kaya çarptı!'; flashTimer = 1.1; view.shake(0.65); }
     if (ev.type === 'lava') view.lavaBurst(ev.car);
     if (ev.type === 'lava' && ev.car === session.me.id) { flashText = 'lav fışkırdı!'; flashTimer = 1.1; view.shake(0.6); }
+    if (ev.type === 'belt' && ev.car === session.me.id) { flashText = ev.fast ? 'ileri bant!' : 'ters bant!'; flashTimer = 0.7; }
     if (ev.type === 'ice' && ev.car === session.me.id) { flashText = 'buz! kaygan zemin'; flashTimer = 0.8; }
-    if (ev.type === 'fall' && ev.car === session.me.id) { flashText = ev.lava ? 'lava düştün!<small>nehrin gerisinden devam</small>' : ev.hole ? 'buz deliği!<small>gölün başından devam</small>' : 'düştün!<small>bölümün başından devam</small>'; flashTimer = 2; }
+    if (ev.type === 'fall' && ev.car === session.me.id) { flashText = ev.space ? 'uzaya düştün!<small>atlayışın gerisinden devam</small>' : ev.lava ? 'lava düştün!<small>nehrin gerisinden devam</small>' : ev.hole ? 'buz deliği!<small>gölün başından devam</small>' : 'düştün!<small>bölümün başından devam</small>'; flashTimer = 2; }
     if (ev.type === 'caramel' && ev.car === session.me.id) { flashText = 'yapışkan karamel!'; flashTimer = 0.9; }
     if (ev.type === 'draft') { flashText = 'rüzgar koridoru!'; flashTimer = 0.9; }
     if (ev.type === 'startBoost') { flashText = 'süper kalkış!'; flashTimer = 1.0; }
@@ -620,6 +625,18 @@ function drawMapBase() {
     for (let i = z.from; i < z.to; i++) g[i > z.from ? 'lineTo' : 'moveTo'](...spot(track.px[i], track.pz[i]));
     g.strokeStyle = '#a6ecff'; g.lineWidth = track.roadHalf * 2 * k; g.stroke();
   }
+  for (const b of track.belts) for (const half of [1, -1]) { // yürüyen bantlar: yeşil ileri, kırmızı geri
+    const d = half * b.side * track.roadHalf / 2;
+    g.beginPath();
+    for (let i = b.from; i < b.to; i++) g[i > b.from ? 'lineTo' : 'moveTo'](...spot(track.px[i] + track.nx[i] * d, track.pz[i] + track.nz[i] * d));
+    g.strokeStyle = half > 0 ? '#3fe07a' : '#ff4d5e'; g.lineWidth = track.roadHalf * k; g.stroke();
+  }
+  g.strokeStyle = '#ff3b6b'; g.lineWidth = 4; g.setLineDash([4, 3]); // lazer kapıları
+  for (const o of track.lasers) {
+    g.beginPath(); g.moveTo(...spot(o.x - o.nx * track.roadHalf, o.z - o.nz * track.roadHalf));
+    g.lineTo(...spot(o.x + o.nx * track.roadHalf, o.z + o.nz * track.roadHalf)); g.stroke();
+  }
+  g.setLineDash([]);
   g.fillStyle = '#d98a1f'; // karamel
   for (const p of track.caramel) { g.beginPath(); g.arc(...spot(p.x, p.z), 6, 0, Math.PI * 2); g.fill(); }
   g.strokeStyle = '#ff4d6d'; g.lineWidth = 5; // devrilmiş şeker
@@ -630,8 +647,8 @@ function drawMapBase() {
       for (let i = s.from; i < s.to; i++) g[i > s.from ? 'lineTo' : 'moveTo'](...spot(track.px[i], track.pz[i]));
       g.strokeStyle = color; g.lineWidth = width; g.stroke();
     };
-    line(s.type === 'river' ? '#ff6a1f' : '#10141e', track.roadHalf * 2 * k + 5);
-    if (s.type === 'river') for (const [part, color] of [[s.ramp, '#ffd23f'], [s.bridge, '#9a8a92']]) {
+    line(s.type === 'river' && !s.space ? '#ff6a1f' : '#10141e', track.roadHalf * 2 * k + 5);
+    if (s.type === 'river') for (const [part, color] of [[s.ramp, s.space ? '#6ff4ff' : '#ffd23f'], [s.bridge, s.space ? '#b9c4e8' : '#9a8a92']]) {
       g.beginPath();
       for (let i = s.from - 3; i < s.to + 3; i++) g[i > s.from - 3 ? 'lineTo' : 'moveTo'](...spot(track.px[i] + track.nx[i] * part.lane, track.pz[i] + track.nz[i] * part.lane));
       g.strokeStyle = color; g.lineWidth = part.half * 2 * k; g.stroke();

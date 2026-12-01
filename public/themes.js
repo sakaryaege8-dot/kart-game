@@ -48,4 +48,14 @@ export const THEMES = {
     hills: [], peak: 0, cap: 0, indoors: true,
     bounce: 0xc9945a, dust: 0xe8c9a0,
   },
+  space: {
+    banner: 'UZAY İSTASYONU',
+    sky: { top: 0x070a24, mid: 0x121a4a, low: 0x2a2468, cloud: null },       // bulutsuz yıldızlı gök
+    ground: ['#39426b', '#343c62'],                      // (zemin gizli: istasyon boşlukta durur)
+    offroad: [0x8e9ac0, 0x808cb4], road: 0x4a5274, centerLine: 0x6ff4ff, curb: [0xffffff, 0x8a5cff], wall: [0xe9eeff, 0x35c8ff],
+    gate: 0x8a5cff, roofs: [0x35c8ff, 0x8a5cff, 0xff8a1f], steps: [0x9aa8d0, 0xbac6e8],
+    flowers: [],
+    hills: [], peak: 0, cap: 0, space: true,
+    bounce: 0x7a6ad8, dust: 0xb9c4e8,
+  },
 };

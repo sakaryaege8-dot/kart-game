@@ -105,7 +105,9 @@ export function createSky() {
   }
   // harita temasına göre gök ve bulut renkleri
   sky.userData.paint = ({ top, mid, low, cloud }) => {
-    palette.top.set(top); palette.mid.set(mid); palette.low.set(low); puffM.color.set(cloud);
+    palette.top.set(top); palette.mid.set(mid); palette.low.set(low);
+    for (const child of sky.children) if (child !== dome) child.visible = cloud != null;
+    if (cloud != null) puffM.color.set(cloud);
   };
   return sky;
 }

@@ -238,6 +238,35 @@ MAPS.toy = {
     { at: 0.795, side: -1, phase: 0.5 }, { at: 0.818, side: 1, phase: 0.83 }, { at: 0.841, side: -1, phase: 0.16 },
   ],
 };
+
+// Uzay İstasyonu: uzun üst düzlük (köşe 4–5) yürüyen bantlara, sağ düzlük (köşe 3–4) düşük yerçekimi atlayışına yer bırakır
+const SPACE_CORNERS = [
+  [-150, -120, 35],                    // 0: start düzlüğüne giriş
+  [  90, -120, 35],                    // 1-2: alt düzlük sonundaki basamak
+  [  90,  -55, 28],
+  [ 155,  -55, 30],                    // 3-4: sağ düzlük
+  [ 155,  120, 40],
+  [ -65,  120, 40],                    // 4-5: uzun üst düzlük
+  [ -65,   35, 30],
+  [-155,   35, 32],                    // 7-8: starta dönüş kıvrımı
+  [-105,  -40, 30],
+];
+const SPACE_PADS = [{ at: 0.05 }, { at: 0.27 }, { at: 0.70 }, { at: 0.93 }];
+const SPACE_BOXES = [0.17, 0.45, 0.665, 0.885];
+MAPS.space = {
+  name: 'Uzay İstasyonu', corners: SPACE_CORNERS, start: [-70, -120], record: 'space1',
+  pads: SPACE_PADS, boxRows: SPACE_BOXES, theme: 'space',
+  // yürüyen bantlar: her bölümde side tarafındaki yarı ileri, öbür yarı geri akar; aralarda şerit değiştirilir
+  belts: [
+    { from: 0.4835, to: 0.507, side: 1 }, { from: 0.523, to: 0.5465, side: -1 },
+    { from: 0.5625, to: 0.586, side: 1 }, { from: 0.6025, to: 0.626, side: -1 },
+  ],
+  // düşük yerçekimi atlayışı: yol biter; ramp'tan hızlıysan süzülerek geçersin, bridge güvenli ama dar bakım köprüsü
+  // ring: havadaki boost halkası; at boşluğun başından kaç nokta ileride, lane merkezden yana (sol eksi)
+  gaps: [{ from: 0.346, to: 0.392, ramp: { lane: 3.5, half: 3.5 }, bridge: { lane: -6, half: 2.5 }, ring: { at: 24, lane: -4, radius: 2.8 } }],
+  // lazer kapıları: phase = açık şerit sırasının kaçıncı adımından başladığı
+  lasers: [{ at: 0.10, phase: 0 }, { at: 0.84, phase: 2 }],
+};
 const DEFAULT_MAP = 'meadow';
 const cleanMap = id => Object.hasOwn(MAPS, id) ? id : DEFAULT_MAP;
 
@@ -391,8 +420,50 @@ const TRAPS = {
   // domino: calm sn dik durur, warn sn sallanır, fall sn'de devrilir, down sn yerde engel olur, rise sn'de kalkar.
   // base: durduğu kenarın merkezden uzaklığı, length: boyu (yolun ortasını biraz geçer)
   domino: { calm: 2.4, warn: 1.1, fall: 0.45, down: 1.1, rise: 0.75, base: 9.6, length: 10, radius: 1.9, edge: 9.6, push: 11, stun: 0.8, immune: 1.5 },
+  // yürüyen bant: ileri akan yarı aracı forward birim/sn taşır; geri akan yarı en çok back birim/sn, ama hızın backShare
+  // payından fazlasını götürmez (duran ya da yavaş aracı geri sürüklemez). gap: ortadaki sabit şeridin yarı genişliği
+  belt: { forward: 9, back: 7, backShare: 0.3, gap: 0.6 },
+  // düşük yerçekimi (boşluk, nehirle aynı kurallar): havada time sn kalıp height yüksekliğine çıkılır, havadaki dönüş
+  // turn payına iner; rampadan en çok overshoot kadar ileri uçulur (düzlüğün sonundaki virajı aşmasın)
+  // boost: halkadan geçip karşıya inen time sn boyunca +power ek hız alır
+  gap: { time: 2.2, height: 8, turn: 0.25, overshoot: 18, boost: { time: 2, power: 0.45 } },
+  // lazer kapısı: üç şeritten (sol, orta, sağ; sınır lane) yalnızca biri açıktır. Açık şerit hold sn'de bir sırayla (seq)
+  // yan şeride geçer; son warn sn uyarı verir. Kapalı şeritten geçen speedKeep payına yavaşlayıp kısa süre sersemler.
+  laser: { lane: 3, hold: 2.4, warn: 0.9, seq: [-1, 0, 1, 0], half: 0.8, speedKeep: 0.4, stun: 0.6, immune: 1.5 },
   ice: { grip: 1.0, brake: 0.3, accel: 0.6, drag: 0.2, response: 3.2, turn: 1.15, sway: 0.5, swayStep: 0.11 },
 };
+const createLasers = (track, spots = []) => spots.map(({ at, phase }) => {
+  const i = Math.round(track.n * at);
+  return { i, phase, x: track.px[i], z: track.pz[i], tx: track.tx[i], tz: track.tz[i], nx: track.nx[i], nz: track.nz[i] };
+});
+// kapının yarış saatine göre hali: open açık şerit (-1, 0, 1; pist normali yönünde +1), next sıradaki açık şerit,
+// t bu adımda geçen süre, warn değişmek üzere
+function laserAt(gate, time) {
+  const L = TRAPS.laser, u = time / L.hold + gate.phase, step = Math.floor(u), t = (u - step) * L.hold;
+  const lane = k => L.seq[((k % L.seq.length) + L.seq.length) % L.seq.length];
+  return { open: lane(step), next: lane(step + 1), t, warn: t > L.hold - L.warn };
+}
+const laserLane = d => d > TRAPS.laser.lane ? 1 : d < -TRAPS.laser.lane ? -1 : 0;
+function hitLasers(s, track, events) {
+  const L = TRAPS.laser;
+  if (s.immuneTimer > 0) return;
+  for (const o of track.lasers || []) {
+    const dx = s.x - o.x, dz = s.z - o.z, d = dx * o.nx + dz * o.nz;
+    if (Math.abs(dx * o.tx + dz * o.tz) > L.half || Math.abs(d) > track.wallDist + 1) continue;
+    if (laserLane(d) === laserAt(o, s.startClock - goTime()).open) continue;
+    s.speed *= L.speedKeep;
+    Object.assign(s, { stunTimer: L.stun, immuneTimer: L.stun + L.immune, drifting: false, bigActive: false, miniTimer: 0 });
+    events.push({ type: 'laser' });
+  }
+}
+const createBelts = (track, spots = []) => spots.map(({ from, to, side }) => ({ from: Math.round(track.n * from), to: Math.round(track.n * to), side }));
+// noktadaki bant: 1 ileri akan yarı, -1 geri akan yarı, 0 bant yok
+function beltAt(track, i, d) {
+  const off = Math.abs(d);
+  if (off < TRAPS.belt.gap || off > track.roadHalf) return 0;
+  const b = (track.belts || []).find(x => i >= x.from && i < x.to);
+  return b ? (Math.sign(d) === b.side ? 1 : -1) : 0;
+}
 const createIce = (track, spots = []) => spots.map(({ from, to }) => ({ from: Math.round(track.n * from), to: Math.round(track.n * to) }));
 // göl (pist verisinin parçası): iç tarafta genişleyen buz, içinde yerleri sabit delikler
 function createLake(track, spec) {
@@ -631,6 +702,10 @@ function createSections(track, map) {
   for (const r of map.rivers || []) {
     list.push({ type: 'river', from: Math.round(n * r.from), to: Math.round(n * r.to), ramp: r.ramp, bridge: r.bridge, edge: track.roadHalf + 1 });
   }
+  for (const g of map.gaps || []) {     // uzay boşluğu: lav yerine boşluk olan nehir
+    const from = Math.round(n * g.from), ring = g.ring && { ...g.ring, i: from + g.ring.at };
+    list.push({ type: 'river', space: true, from, to: Math.round(n * g.to), ramp: g.ramp, bridge: g.bridge, ring, edge: track.roadHalf + 1 });
+  }
   return list;
 }
 // pist boyunca duvar uzaklığı: bölümlerin ağzında huni gibi daralır
@@ -704,7 +779,7 @@ function resetKart(s, track, slot) {
     speed: 0, slip: 0, trackIdx: i, offroad: false,
     drifting: false, driftDir: 0, driftTime: 0, driftHitWall: false, driftLatch: false,
     miniTimer: 0, bar: 0, bigActive: false, boostExtra: 0, filling: false,
-    draft: 0, draftTimer: 0, padTimer: 0, sticky: false, icy: false, yaw: 0, popTimer: 0, lift: 0, sprung: false,
+    draft: 0, draftTimer: 0, padTimer: 0, sticky: false, icy: false, belt: 0, yaw: 0, popTimer: 0, lift: 0, sprung: false, floaty: false, ringCaught: false, ringTimer: 0,
     y: 0, jumpTime: 0, fallTimer: 0, fallSection: 0,
     prevTurbo: false,
     // start: startResult = 'none' | 'armed' | 'cancelled' | 'normal' | 'blown'
@@ -715,7 +790,7 @@ function resetKart(s, track, slot) {
 
 // zıplayan pist: her sekiş period sn ve height yüksekliğinde; air üstündeyken tutuş grip'e iner
 const BOUNCE = { period: 0.75, height: 2.6, air: 0.5, grip: 2.4 };
-const EFFECT_TIMERS = ['padTimer', 'draftTimer', 'stunTimer', 'slowTimer', 'zapTimer', 'zapWarn', 'shrinkTimer', 'hammerTimer', 'immuneTimer',
+const EFFECT_TIMERS = ['padTimer', 'ringTimer', 'draftTimer', 'stunTimer', 'slowTimer', 'zapTimer', 'zapWarn', 'shrinkTimer', 'hammerTimer', 'immuneTimer',
   'reverseTimer', 'glitchTimer', 'bounceWarn', 'bounceTimer'];
 
 // engele (duvar ya da devrilmiş şeker) çarpma: (ox, oz) araçtan engele doğru birim yön, pen: iç içe geçme
@@ -743,31 +818,34 @@ function launch(s, track, section, align, events) {
   const speed = clamp(((next ? next.i : section.to + 4) - s.trackIdx) / JUMP.time, JUMP.minSpeed, JUMP.maxSpeed);
   const road = Math.atan2(track.tx[s.trackIdx], track.tz[s.trackIdx]);
   s.heading += angDiff(road, s.heading) * align;
-  Object.assign(s, { moveDir: s.heading, speed, slip: 0, jumpTime: 1e-6, y: 0, lift: 0, sprung: false,
+  Object.assign(s, { moveDir: s.heading, speed, slip: 0, jumpTime: 1e-6, y: 0, lift: 0, sprung: false, floaty: false,
     drifting: false, bigActive: false, miniTimer: 0, filling: false, sticky: false });
   events.push({ type: 'bounce' });
 }
 // rampadan nehre sıçrama: yeterince hızlıysa karşıya yetişir, yavaşsa lavın ortasına düşer
 function leap(s, track, section, events) {
   const R = TRAPS.river, enough = s.speed >= R.minSpeed;
-  const speed = enough ? Math.max(s.speed, (section.to + 6 - s.trackIdx) / JUMP.time) : Math.min(s.speed, (section.to - section.from) * 0.55 / JUMP.time);
+  const time = section.space ? TRAPS.gap.time : JUMP.time;
+  let speed = enough ? Math.max(s.speed, (section.to + 6 - s.trackIdx) / time) : Math.min(s.speed, (section.to - section.from) * 0.55 / time);
+  if (section.space) speed = Math.min(speed, (section.to + TRAPS.gap.overshoot - s.trackIdx) / time);
   s.heading += angDiff(Math.atan2(track.tx[s.trackIdx], track.tz[s.trackIdx]), s.heading) * JUMP.alignLaunch;
-  Object.assign(s, { moveDir: s.heading, speed, slip: 0, jumpTime: 1e-6, lift: R.rampHeight, sprung: false,
+  Object.assign(s, { moveDir: s.heading, speed, slip: 0, jumpTime: 1e-6, lift: R.rampHeight, sprung: false, floaty: !!section.space,
     drifting: false, bigActive: false, miniTimer: 0, filling: false, sticky: false });
-  events.push({ type: 'ramp' });
+  s.ringCaught = false;
+  events.push({ type: 'ramp', space: !!section.space });
 }
 // section yoksa göl deliğine düşülmüştür (fallSection -1)
 // yaydan fırlama: nehirdeki uçuş gibi, ama daha yüksek ve uzun
 function spring(s, track, events) {
   s.heading += angDiff(Math.atan2(track.tx[s.trackIdx], track.tz[s.trackIdx]), s.heading) * JUMP.alignLaunch;
-  Object.assign(s, { moveDir: s.heading, speed: Math.max(s.speed, TRAPS.spring.minSpeed), slip: 0, jumpTime: 1e-6, y: 0, lift: 0, sprung: true,
+  Object.assign(s, { moveDir: s.heading, speed: Math.max(s.speed, TRAPS.spring.minSpeed), slip: 0, jumpTime: 1e-6, y: 0, lift: 0, sprung: true, floaty: false,
     popTimer: 0, drifting: false, bigActive: false, miniTimer: 0, filling: false, sticky: false });
   events.push({ type: 'spring' });
 }
 function startFall(s, track, section, events) {
-  Object.assign(s, { jumpTime: 0, y: 0, lift: 0, popTimer: 0, fallTimer: JUMP.fallTime, fallSection: section ? track.sections.indexOf(section) : -1,
+  Object.assign(s, { jumpTime: 0, y: 0, lift: 0, floaty: false, ringCaught: false, ringTimer: 0, popTimer: 0, fallTimer: JUMP.fallTime, fallSection: section ? track.sections.indexOf(section) : -1,
     drifting: false, bigActive: false, miniTimer: 0, startBoostTimer: 0, padTimer: 0, draftTimer: 0, boostExtra: 0, filling: false, sticky: false });
-  events.push(!section ? { type: 'fall', hole: true } : section.type === 'river' ? { type: 'fall', lava: true } : { type: 'fall' });
+  events.push(!section ? { type: 'fall', hole: true } : section.space ? { type: 'fall', space: true } : section.type === 'river' ? { type: 'fall', lava: true } : { type: 'fall' });
 }
 function advance(s, track, dt) {
   s.x += Math.sin(s.moveDir) * s.speed * dt;
@@ -778,19 +856,29 @@ function advance(s, track, dt) {
   if (over > 0) { s.x -= q.nx * Math.sign(q.d) * over; s.z -= q.nz * Math.sign(q.d) * over; }
   return q;
 }
+// havadaki uçuşun süresi ve yüksekliği: düşük yerçekimi, yay ya da normal zıplama
+const airFlight = s => s.floaty ? TRAPS.gap : s.sprung ? TRAPS.spring : JUMP;
 function stepAir(s, inp, dt, track, cfg, steerMul, events) {
   s.jumpTime += dt;
   s.immuneTimer = Math.max(s.immuneTimer, 0.15);        // havadayken eşya işlemez
-  s.heading += inp.steer * cfg.turnRate * JUMP.turn * steerMul * dt;
+  s.heading += inp.steer * cfg.turnRate * (s.floaty ? TRAPS.gap.turn : JUMP.turn) * steerMul * dt;
   s.moveDir = s.heading; s.slip = 0;
-  advance(s, track, dt);
-  const u = s.jumpTime / (s.sprung ? TRAPS.spring.time : JUMP.time);
-  if (u < 1) { s.y = (s.sprung ? TRAPS.spring.height : JUMP.height) * 4 * u * (1 - u) + s.lift * (1 - u); return events; }
-  s.y = 0; s.jumpTime = 0;
+  const was = s.trackIdx, q = advance(s, track, dt);
+  // boost halkası: düzleminden havada, hizasındayken geçen yakalar
+  if (s.floaty) for (const x of track.sections) {
+    const r = x.ring;
+    if (!r || s.ringCaught || was >= r.i || q.idx < r.i || Math.abs(q.d - r.lane) > r.radius) continue;
+    s.ringCaught = true; events.push({ type: 'ring' });
+  }
+  const flight = airFlight(s);
+  const u = s.jumpTime / flight.time;
+  if (u < 1) { s.y = flight.height * 4 * u * (1 - u) + s.lift * (1 - u); return events; }
+  s.y = 0; s.jumpTime = 0; s.floaty = false;
   const section = sectionAt(track, s.trackIdx);
   if ((s.lift > 0 || s.sprung) && !section) {      // nehri ya da duvarı uçarak geçen kısa turbo kazanır
     s.lift = 0; s.sprung = false; s.speed = Math.min(s.speed, cfg.maxSpeed); s.padTimer = MECH.pad.duration;
-    events.push({ type: 'leap' });
+    events.push({ type: 'leap', space: flight === TRAPS.gap, ring: s.ringCaught });
+    if (s.ringCaught) { s.ringTimer = TRAPS.gap.boost.time; s.ringCaught = false; }
   } else if (!section || (section.type !== 'river' && s.trackIdx >= section.to - 6)) { s.speed = Math.min(s.speed, JUMP.speed); events.push({ type: 'land' }); }
   else if (section.platforms?.some(p => Math.hypot(s.x - p.x, s.z - p.z) <= p.radius)) launch(s, track, section, JUMP.alignBounce, events);
   else startFall(s, track, section, events);
@@ -882,6 +970,9 @@ function stepKart(s, inp, dt, track, baseCfg) {
   if (icy && !s.icy && s.speed > 8) events.push({ type: 'ice' });
   s.icy = icy;
   const ice = TRAPS.ice;
+  const belt = hop > BOUNCE.air ? 0 : beltAt(track, here.idx, here.d);
+  if (belt && belt !== s.belt) events.push({ type: 'belt', fast: belt > 0 });
+  s.belt = belt;
 
   // ---- drift başlat / bitir ----
   if (!inp.drift) s.driftLatch = false;
@@ -952,7 +1043,7 @@ function stepKart(s, inp, dt, track, baseCfg) {
   const forced = Math.max(s.bigActive ? cfg.boostPower : 0, s.miniTimer > 0 ? F.miniPower : 0,
     s.startBoostTimer > 0 ? START.boostPower : 0);
   // ek hızlar toplanmaz, güçlü olan geçerli. Ped ve koridor gazı zorlamaz, freni engellemez.
-  const boostTarget = Math.max(forced, s.padTimer > 0 ? MECH.pad.power : 0, s.draftTimer > 0 ? MECH.draft.power : 0);
+  const boostTarget = Math.max(forced, s.ringTimer > 0 ? TRAPS.gap.boost.power : 0, s.padTimer > 0 ? MECH.pad.power : 0, s.draftTimer > 0 ? MECH.draft.power : 0);
   if (boostTarget >= s.boostExtra) s.boostExtra = boostTarget;
   else s.boostExtra = Math.max(boostTarget, s.boostExtra - F.boostFade * dt); // yumuşak düşüş
   const boosting = forced > 0;
@@ -970,7 +1061,7 @@ function stepKart(s, inp, dt, track, baseCfg) {
   } else if (gas) {
     if (s.speed < 0) s.speed = Math.min(0, s.speed + F.brake * dt);
     else if (s.speed < maxNow) {
-      const mul = (s.bigActive || s.startBoostTimer > 0 || s.padTimer > 0) ? F.bigAccelMul
+      const mul = (s.bigActive || s.startBoostTimer > 0 || s.padTimer > 0 || s.ringTimer > 0) ? F.bigAccelMul
         : (boosting || s.draftTimer > 0) ? F.miniAccelMul : 1;
       s.speed = Math.min(maxNow, s.speed + F.accel * mul * accelMul * (icy ? ice.accel : 1) * dt * (1 - 0.6 * s.speed / maxNow));
     }
@@ -993,6 +1084,10 @@ function stepKart(s, inp, dt, track, baseCfg) {
   // ---- hareket ----
   s.x += (Math.sin(s.moveDir) * s.speed + s.pullX) * dt;   // pull: kara delik çekimi
   s.z += (Math.cos(s.moveDir) * s.speed + s.pullZ) * dt;
+  if (belt) {                                          // bant aracı pist boyunca taşır; sürüşün kendisi değişmez
+    const B = TRAPS.belt, carry = belt > 0 ? B.forward : -Math.min(B.back, Math.max(0, s.speed) * B.backShare);
+    s.x += here.tx * carry * dt; s.z += here.tz * carry * dt;
+  }
 
   // ---- devrilmiş şekerler ----
   for (const o of track.canes || []) {
@@ -1008,6 +1103,7 @@ function stepKart(s, inp, dt, track, baseCfg) {
   hitGeysers(s, track, events);
   hitRocks(s, track, events);
   hitDominoes(s, track, events);
+  hitLasers(s, track, events);
   // lavın fırlattığı araç kısa bir yay çizer
   if (s.popTimer > 0) {
     s.popTimer = Math.max(0, s.popTimer - dt);
@@ -1298,6 +1394,12 @@ function botDrive(bot, kart, track, baseCfg, dt, others, portal) {
       break;
     }
   }
+  // yürüyen bant: sıradaki bölümün ileri akan yarısına geç; zayıf botlar ara sıra yanlış yarıda kalır
+  const band = (track.belts || []).find(b => i >= b.from - 18 && i < b.to - 5);
+  if (band) {
+    const wrong = Math.abs(Math.sin(band.from * 12.9898 + bot.lane * 78.233 + Math.floor(kart.startClock / 11))) < (1 - bot.skill) * 1.5;
+    lane = (wrong ? -band.side : band.side) * 4.5;
+  }
   // tuzaklar her şeyden önce gelir: karamelin yanından, devrilmiş şekerin boş tarafından geç
   for (const p of track.caramel || []) {
     if ((p.i - i + n + 6) % n < 46) { lane = p.lane > 0 ? -3.5 : p.lane < 0 ? 3.5 : (bot.lane < 0 ? -6.8 : 6.8); break; }
@@ -1358,6 +1460,16 @@ function botDrive(bot, kart, track, baseCfg, dt, others, portal) {
     lane = bot.vent.lane;
   } else bot.vent = null;
   if (narrow) lane = bot.lane * 0.2;
+  // lazer kapısı: vardığı anda açık olacak şeritten geç
+  for (const o of track.lasers || []) {
+    const gap = (o.i - i + n + 3) % n - 3;
+    if (gap >= 55) continue;
+    // zayıf botlar zamanlamayı yanlış tahmin eder, ara sıra yakalanır
+    const eta = kart.startClock - goTime() + Math.max(0, gap) / Math.max(10, speed)
+      + Math.sin(o.i * 3.71 + bot.lane * 51.3 + Math.floor(kart.startClock / 9)) * (1.02 - bot.skill) * 2;
+    lane = laserAt(o, eta).open * 6;
+    break;
+  }
   // domino: vardığı anda devrik olacaksa öbür yarıdan geç
   for (const o of track.dominoes || []) {
     const gap = (o.i - i + n + 3) % n - 3;
@@ -1391,6 +1503,8 @@ function botDrive(bot, kart, track, baseCfg, dt, others, portal) {
       bot.river = { from: river.from, ramp: bot.skill >= 0.91 && bot.falls < 2 && speed > TRAPS.river.minSpeed + 2 };
     }
     lane = bot.river.ramp ? river.ramp.lane : river.bridge.lane;
+    // usta bot havada boost halkasına kırar, geçince ortaya döner
+    if (river.ring && kart.floaty && bot.skill >= 0.94) lane = i < river.ring.i ? river.ring.lane - 1 : 0;
   }
   const t = (i + (slalom ? 7 : look)) % n;               // slalomda yakına bakılır
   // göl kestirmesi: usta botlar deliklerin arasından geçer
@@ -1659,6 +1773,8 @@ function createMapTrack(id) {
   track.geysers = createGeysers(track, map.geysers);
   track.rocks = createRocks(track, map.rocks);
   track.ice = createIce(track, map.ice);
+  track.belts = createBelts(track, map.belts);
+  track.lasers = createLasers(track, map.lasers);
   track.lake = createLake(track, map.lake);
   track.sections = createSections(track, map);
   track.tables = createTables(track, map.tables);
@@ -1675,7 +1791,7 @@ const decodeInput = b => ({ throttle: !!(b & 1), brake: !!(b & 2), steer: (b & 4
 
 export { ITEMS, ITEM, EFFECT } from './items.js';
 export {
-  MECH, createPads, TRAPS, inCaramel, inIce, inLake, holeAt, gumballAt, snowballAt, geyserAt, rockAt, dominoAt, JUMP, sectionAt, edgeAt,
+  MECH, createPads, TRAPS, inCaramel, inIce, beltAt, laserAt, airFlight, inLake, holeAt, gumballAt, snowballAt, geyserAt, rockAt, dominoAt, JUMP, sectionAt, edgeAt,
   VEHICLES, vehicleOf, cleanVehicle, vehicleCfg,
   encodeInput, decodeInput,
   TUNABLES, F, START, goTime, defaultTuning, TAU, clamp, lerp, angDiff,
