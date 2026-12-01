@@ -265,6 +265,7 @@ async function connect() {
     });
     socket.on('snap', snap => {
       if (!session.online) return;
+      noteSnap();
       session.onSnapshot(snap);
       // yokken yarışı bitirmişsek sonuç ekranı açılır
       if (resumed) { resumed = false; if (session.me.race.phase === 'finished') showResults(); }
@@ -286,6 +287,38 @@ async function connect() {
   measurePing();
   return socket;
 }
+/* ---------- akıcılık ve bağlantı göstergesi ---------- */
+// takılma: sunucudan paketler arasında son birkaç saniyede görülen en uzun boşluk (normali ~33 ms)
+let frames = 0, perfAt = performance.now(), lastSnap = 0, gaps = [];
+function noteSnap() {
+  const now = performance.now();
+  if (lastSnap && !document.hidden) gaps.push({ at: now, ms: now - lastSnap });
+  lastSnap = now;
+}
+// value mid'i geçerse sarı, bad'i geçerse kırmızı (low: küçüldükçe kötü)
+function showValue(id, text, value, mid, bad, low = false) {
+  const node = el(id), worse = limit => low ? value < limit : value > limit;
+  setText(node, text);
+  node.className = worse(bad) ? 'bad' : worse(mid) ? 'mid' : '';
+}
+function updatePerf(now) {
+  frames++;
+  if (now - perfAt < 500) return;
+  const fps = Math.round(frames * 1000 / (now - perfAt));
+  frames = 0; perfAt = now;
+  showValue('fpsNo', String(fps), fps, 50, 30, true);
+  const online = !!session.online;
+  const racing = online && session.running && !reconnecting;
+  el('pingRow').hidden = !online;
+  if (online) showValue('pingNo', `${Math.round(rtt * 1000)} ms`, rtt * 1000, 120, 220);
+  if (!racing) { gaps = []; lastSnap = 0; }
+  gaps = gaps.filter(g => now - g.at < 3000);
+  const gap = Math.max(0, ...gaps.map(g => g.ms));
+  el('gapRow').hidden = !racing;
+  if (racing) showValue('gapNo', `${Math.round(gap)} ms`, gap, 100, 220);
+}
+document.addEventListener('visibilitychange', () => { lastSnap = 0; gaps = []; frames = 0; perfAt = performance.now(); });
+
 function measurePing() {
   if (!socket?.connected) return;
   const t0 = performance.now();
@@ -955,6 +988,7 @@ function frame(now) {
   updateHud(dt);
   audio.update(session.world.cars, session.me, input, screen === 'game' && session.running && !frozen);
   drawMinimap();
+  updatePerf(now);
   requestAnimationFrame(frame);
 }
 

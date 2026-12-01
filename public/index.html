@@ -121,6 +121,12 @@
   /* küçük harita koyu zeminde kalır: açık renkli pist çizgisi okunur */
   #mapBox { background: rgba(27, 31, 58, .84); border: var(--edge); border-radius: 18px; box-shadow: var(--lift); padding: 6px; }
   #map { display: block; width: 100%; height: auto; }
+  /* bağlantı ve akıcılık göstergesi: yeşil iyi, sarı orta, kırmızı kötü */
+  #perf { position: absolute; top: 4px; right: calc(100% + 12px); display: flex; flex-direction: column; align-items: flex-end; gap: 2px; white-space: nowrap; font-size: 15px; font-weight: 700; font-variant-numeric: tabular-nums; color: #fff; -webkit-text-stroke: 4px var(--ink); paint-order: stroke fill; }
+  #perf span[hidden] { display: none; }
+  #perf b { color: #5be37a; }
+  #perf b.mid { color: #ffd23f; }
+  #perf b.bad { color: #ff6a6a; }
 
   /* eşya yuvası: sol üstte büyük kare; eşya gelince kendi rengine boyanır ve hafifçe zıplar */
   #itemSlot { position: fixed; left: 16px; top: 16px; display: flex; align-items: center; gap: 14px; min-width: 230px; padding: 10px 20px 10px 10px; }
@@ -319,6 +325,7 @@
     <div><span>En iyi tur</span><b id="bestTime">–</b></div>
   </div>
   <div id="mapBox"><canvas id="map" width="376" height="320"></canvas></div>
+  <div id="perf"><span>FPS <b id="fpsNo">–</b></span><span id="pingRow" hidden>Ping <b id="pingNo">–</b></span><span id="gapRow" hidden>Takılma <b id="gapNo">–</b></span></div>
 </div>
 
 <div id="results" hidden>
