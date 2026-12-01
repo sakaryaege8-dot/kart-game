@@ -127,6 +127,13 @@ const straight = { throttle: false, brake: false, steer: 0, drift: false, turbo:
   run(w, 8, () => ({}), () => !!a.out);
   check('kapanan duvar dışarıda kalanı eler', a.out?.by === 'wall' && !b.out);
 }
+{
+  const w = pair(), [a] = w.cars;
+  run(w, countdown() + 0.05);
+  place(a, 0, 0, 0); a.kart.speed = 25;
+  run(w, 1, () => ({ 0: { ...straight, steer: 1, drift: true } }));
+  check('arenada drift yapılamaz', !a.kart.drifting);
+}
 console.log('Kutular ve güçler');
 {
   const w = pair(), [a, b] = w.cars;

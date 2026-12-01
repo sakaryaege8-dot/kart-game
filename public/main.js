@@ -230,7 +230,7 @@ let screen = 'menu';
 let helpTimer = 0;
 const HELP_MS = 9000;
 const RACE_HELP = el('help').textContent;
-const ARENA_HELP = `İze ya da duvara çarpan elenir · ${ARENA.shrinkAfter}. saniyede alan daralır · Gaz kendiliğinden · A D / ← → dönüş · Space drift · Shift turbo · E güç · R turu yinele · M ses · H panel · Esc menü`;
+const ARENA_HELP = `İze ya da duvara çarpan elenir · ${ARENA.shrinkAfter}. saniyede alan daralır · Gaz kendiliğinden · A D / ← → dönüş · Shift turbo · E güç · R turu yinele · M ses · H panel · Esc menü`;
 function showScreen(name) {
   screen = name;
   el('menu').hidden = name !== 'menu';
@@ -1110,7 +1110,6 @@ function updateArenaHud() {
   } else if (session.duelTimer > 0) html = '<span style="color:#ff6ad5">SON İKİ!</span>';
   else if (flashTimer > 0) html = `<span style="color:#6ff4ff">${flashText.toLocaleUpperCase('tr')}</span>`;
   else if (mine.kart.bigActive) html = '<span style="color:var(--accent)">TURBO!</span>';
-  else if (mine.kart.drifting) html = 'DRIFT';
   if (statusEl.dataset.html !== html) { statusEl.dataset.html = html; statusEl.innerHTML = html; }
   glitch.update(0, 0);
 }

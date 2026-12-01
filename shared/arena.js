@@ -12,7 +12,7 @@ const ARENA = {
   minRadius: 35,
   startRadius: 125,         // araçlar bu halkada, hep aynı yöne kırık dizilir (ilk anda kimse kafa kafaya gelmez)
   startTurn: 1.25,         // merkeze bakıştan sapma (radyan)
-  barRefill: 0.06,         // turbo barı drift yapmadan da yavaşça dolar
+  barRefill: 0.06,         // turbo barı kendiliğinden yavaşça dolar
 };
 // arenaya özel kutular: belli aralıklarla alanın içinde belirir, alan araca bir güç verir
 const BOX = {
@@ -365,7 +365,7 @@ function moveArena(world, inputOf, dt, cfg, events) {
   const alive = world.cars.filter(c => !c.out);
   const going = alive.length && alive[0].kart.startClock + dt >= goTime();
   for (const car of alive) {
-    const input = going ? { ...inputOf(car), throttle: true, brake: false } : NEUTRAL_INPUT;
+    const input = going ? { ...inputOf(car), throttle: true, brake: false, drift: false } : NEUTRAL_INPUT;   // arenada drift yok
     car.bits = encodeInput(input);
     const x = car.kart.x, z = car.kart.z;
     for (const e of stepKart(car.kart, world.over ? NEUTRAL_INPUT : input, dt, world.track, cfg)) events.push({ ...e, car: car.id });

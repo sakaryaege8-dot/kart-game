@@ -113,7 +113,8 @@ console.log('Güçler');
   await until(() => mine().power === 'ghost', 3000, 'güç');
   const drive = host.input;
   host.input = () => ({ ...drive(), use: true });
-  await until(() => mine().ghost > 0 && theirs().ghost > 0, 3000, 'kullanma');
+  // olay, paketten sonraki ilk oyun karesinde teslim edilir: o da beklenir
+  await until(() => mine().ghost > 0 && theirs().ghost > 0 && host.events.some(e => e.type === 'power' && e.power === 'ghost'), 3000, 'kullanma');
   ok(!theirs().power && host.events.some(e => e.type === 'power' && e.power === 'ghost'), 'E ile kullanılan güç sunucuda işliyor');
   host.input = drive;
   await sleep(200);
