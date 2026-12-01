@@ -5,7 +5,7 @@ import {
   RACE, BOTS, makeRoster, createWorld, resetWorld, stepWorld, standings, NEUTRAL_INPUT,
   VEHICLES, cleanVehicle, vehicleCfg, ITEMS, MECH, DRIVERS, TRAPS, crossingAt, stormAt,
 } from '/shared/sim.js';
-import { ARENA, createArena, resetArena, stepArena, createArenaTrack, createMatch, scoreRound, nextRound, matchTable, trailGap, radiusAt } from '/shared/arena.js';
+import { ARENA, createArena, resetArena, stepArena, createArenaTrack, createMatch, scoreRound, nextRound, matchTable, trailGap, radiusAt, POWERS } from '/shared/arena.js';
 import { createAudio, isStalled } from './audio.js';
 import { createRenderer } from './render.js';
 import { createOnlineSession, createSpectatorSession } from './net.js';
@@ -230,7 +230,7 @@ let screen = 'menu';
 let helpTimer = 0;
 const HELP_MS = 9000;
 const RACE_HELP = el('help').textContent;
-const ARENA_HELP = `İze ya da duvara çarpan elenir · ${ARENA.shrinkAfter}. saniyede alan daralır · Gaz kendiliğinden · A D / ← → dönüş · Space drift · Shift turbo · R turu yinele · M ses · H panel · Esc menü`;
+const ARENA_HELP = `İze ya da duvara çarpan elenir · ${ARENA.shrinkAfter}. saniyede alan daralır · Gaz kendiliğinden · A D / ← → dönüş · Space drift · Shift turbo · E güç · R turu yinele · M ses · H panel · Esc menü`;
 function showScreen(name) {
   screen = name;
   el('menu').hidden = name !== 'menu';
@@ -844,6 +844,16 @@ let flashText = '', flashTimer = 0;
 function handleEvents(events) {
   for (const ev of events) {
     if (ev.type === 'arenaOver') { audio.roundEnd(ev.winner === session.mine?.id); continue; }
+    if (ev.type === 'box' || ev.type === 'power' || ev.type === 'shield') {
+      const power = POWERS[ev.power || 'shield'], ours = ev.car === session.me.id;
+      view.powerBurst(ev.x, ev.z, power.color, ev.type === 'power' && ev.power === 'wipe' ? 1.05 : 0.35);
+      audio.onEvent(ev, ours);
+      if (ev.car === session.mine?.id) {
+        flashText = ev.type === 'shield' ? 'kalkan kırıldı!' : ev.type === 'box' ? (power.held ? power.name : 'kalkan aktif') : power.name;
+        flashTimer = 1.2;
+      }
+      continue;
+    }
     if (ev.type === 'out') {
       const car = session.world.cars[ev.car];
       view.outBurst(ev.car, car.color);
@@ -1067,7 +1077,19 @@ function updateArenaHud() {
   if (world.over) session.endedAt ??= world.time;       // süre, kazanan belli olunca durur
   const time = Math.floor(Math.max(0, session.endedAt ?? world.time));
   setText(el('arenaTime'), `${Math.floor(time / 60)}:${String(time % 60).padStart(2, '0')}`);
-  el('itemSlot').hidden = true;
+  // güç kutusu: eldeki güç ve etkin süreler
+  const slot = el('itemSlot');
+  slot.hidden = !mine;
+  if (mine) {
+    const power = mine.power ? POWERS[mine.power] : null;
+    const active = mine.ghost > 0 ? ['Hayalet', POWERS.ghost.color, mine.ghost] : mine.giant > 0 ? ['Dev İz', POWERS.giant.color, mine.giant] : null;
+    const shown = power ? [power.name, power.color] : active || (mine.shield > 0 ? ['Kalkan', POWERS.shield.color] : null);
+    setText(el('itemName'), shown ? shown[0] : 'Güç yok');
+    const left = Math.ceil(mine.shield), shield = left > 0 ? ` · kalkan ${left} sn` : '';
+    setText(el('itemHint'), power ? 'E ile kullan' + shield : active ? `${Math.ceil(active[2])} sn` + shield : left > 0 ? `${left} sn · bir izden korur` : 'kutu topla');
+    slot.style.setProperty('--item', shown ? shown[1] : 'transparent');
+    slot.classList.toggle('full', !!shown);
+  }
   const name = id => esc(world.cars[id].name);
   const cause = !mine?.out ? '' : mine.out.by === 'wall' ? 'duvara çarptın' : mine.out.by === mine.id ? 'kendi izine çarptın' : `${name(mine.out.by)} izine çarptın`;
   let html = '';
@@ -1086,7 +1108,7 @@ function updateArenaHud() {
       ? `<span style="color:#fff">İZLİYORSUN: ${esc(session.me.name)}</span><small>${cause ? cause + ' · ' : ''}← → başka araç</small>`
       : `<span style="color:#ff5a3c">ELENDİN</span><small>${cause}</small>`;
   } else if (session.duelTimer > 0) html = '<span style="color:#ff6ad5">SON İKİ!</span>';
-  else if (flashTimer > 0 && flashText === 'kıl payı!') html = '<span style="color:#6ff4ff">KIL PAYI!</span>';
+  else if (flashTimer > 0) html = `<span style="color:#6ff4ff">${flashText.toLocaleUpperCase('tr')}</span>`;
   else if (mine.kart.bigActive) html = '<span style="color:var(--accent)">TURBO!</span>';
   else if (mine.kart.drifting) html = 'DRIFT';
   if (statusEl.dataset.html !== html) { statusEl.dataset.html = html; statusEl.innerHTML = html; }
@@ -1309,7 +1331,7 @@ function drawMapTrails() {
     mapCtx.strokeStyle = hex(car.color);
     if (car.trail.length > 1) {
       mapCtx.beginPath();
-      car.trail.forEach((p, i) => mapCtx[i ? 'lineTo' : 'moveTo'](...at(p)));
+      car.trail.forEach((p, i) => mapCtx[i && !p.cut ? 'lineTo' : 'moveTo'](...at(p)));
       mapCtx.globalAlpha = 0.3; mapCtx.lineWidth = 11; mapCtx.stroke();     // hale
       mapCtx.globalAlpha = 1; mapCtx.lineWidth = 4; mapCtx.stroke();
     }
@@ -1317,6 +1339,11 @@ function drawMapTrails() {
     const [x, y] = at(car.kart);                                            // elendiği yer
     mapCtx.beginPath(); mapCtx.moveTo(x - 6, y - 6); mapCtx.lineTo(x + 6, y + 6); mapCtx.moveTo(x + 6, y - 6); mapCtx.lineTo(x - 6, y + 6);
     mapCtx.globalAlpha = 0.85; mapCtx.lineWidth = 3.5; mapCtx.stroke(); mapCtx.globalAlpha = 1;
+  }
+  for (const box of session.world.boxes) {                   // güç kutuları
+    const [x, y] = at(box);
+    mapCtx.fillStyle = '#ffd23f'; mapCtx.strokeStyle = '#ffffff'; mapCtx.lineWidth = 2.5;
+    mapCtx.fillRect(x - 6, y - 6, 12, 12); mapCtx.strokeRect(x - 6, y - 6, 12, 12);
   }
   // takip edilen araç halkayla işaretlenir
   const me = session.me;

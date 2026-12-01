@@ -1,193 +1,8 @@
-// İz Arenası'nın görünümü: zemin, ışıklı duvar, tribünler, aura izleri, araç halesi ve patlamalar. Yalnızca görünüm.
+// İz Arenası'nda araçlara bağlı görünüm: aura izleri, araç halesi ve patlamalar (dünya: arena-world.js). Yalnızca görünüm.
 import * as THREE from 'three';
-import { ARENA, TRAIL, trailLife, radiusAt } from '/shared/arena.js';
-import { toon, addOutline } from './toon.js';
+import { TRAIL, BOX, trailLife, pointLife } from '/shared/arena.js';
 
 const TAU = Math.PI * 2;
-
-export function buildArena(level) {
-  const R = ARENA.radius;
-  // zemin: koyu disk üstünde ince ızgara ve halkalar
-  const cv = document.createElement('canvas'); cv.width = cv.height = 1024;
-  const g = cv.getContext('2d');
-  g.fillStyle = '#20264d'; g.fillRect(0, 0, 1024, 1024);
-  g.strokeStyle = '#272e5a'; g.lineWidth = 2;
-  for (let i = 0; i <= 1024; i += 32) { g.beginPath(); g.moveTo(i, 0); g.lineTo(i, 1024); g.moveTo(0, i); g.lineTo(1024, i); g.stroke(); }
-  g.strokeStyle = '#2a3160'; g.lineWidth = 3;   // soluk: izle karışmasın
-  for (const r of [120, 300, 496]) { g.beginPath(); g.arc(512, 512, r, 0, TAU); g.stroke(); }
-  const tex = new THREE.CanvasTexture(cv);
-  tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
-  const floor = new THREE.Mesh(new THREE.CircleGeometry(R + 0.5, 96), toon(0xffffff, { map: tex }));
-  floor.rotation.x = -Math.PI / 2; floor.position.y = 0.006; floor.receiveShadow = true;
-  level.add(floor);
-
-  // duvar: sarı-pembe bloklar ve üstünde parlayan halka
-  const count = 160, width = TAU * (R + 0.6) / count;
-  const blocks = new THREE.InstancedMesh(new THREE.BoxGeometry(width + 0.05, 1.6, 1.1), toon(0xffffff), count);
-  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), one = new THREE.Vector3(1, 1, 1), c = new THREE.Color();
-  for (let i = 0; i < count; i++) {
-    const a = (i + 0.5) / count * TAU;
-    q.setFromAxisAngle(up, a);
-    blocks.setMatrixAt(i, m.compose(new THREE.Vector3(Math.sin(a) * (R + 0.55), 0.8, Math.cos(a) * (R + 0.55)), q, one));
-    blocks.setColorAt(i, c.set(i % 2 ? 0xff4f8b : 0xffd23f));
-  }
-  // duvar ve üstündeki halka birlikte daralır
-  const wall = new THREE.Group();
-  wall.add(blocks); level.add(wall);
-  const ring = new THREE.Mesh(new THREE.TorusGeometry(R + 0.55, 0.22, 8, 240), new THREE.MeshBasicMaterial({ color: 0x6ff4ff }));
-  ring.rotation.x = Math.PI / 2; ring.position.y = 1.85;
-  wall.add(ring);
-  // daralınca duvarın dışında kalan zemin kızarır
-  const SEGMENTS = 128;
-  const danger = new THREE.Mesh(new THREE.RingGeometry(1, 2, SEGMENTS),
-    new THREE.MeshBasicMaterial({ color: 0xff2f55, transparent: true, opacity: 0.35, depthWrite: false, side: THREE.DoubleSide }));
-  danger.rotation.x = -Math.PI / 2; danger.position.y = 0.03; danger.visible = false; danger.frustumCulled = false;
-  level.add(danger);
-  let radius = R;
-  function setRadius(next) {
-    if (next === radius) return;
-    radius = next;
-    wall.scale.set((next + 0.55) / (R + 0.55), 1, (next + 0.55) / (R + 0.55));
-    danger.visible = next < R;
-    const at = danger.geometry.attributes.position;
-    for (let i = 0; i <= SEGMENTS; i++) {
-      const a = i / SEGMENTS * TAU;
-      at.setXY(i, Math.cos(a) * next, Math.sin(a) * next);
-      at.setXY(SEGMENTS + 1 + i, Math.cos(a) * (R + 0.5), Math.sin(a) * (R + 0.5));
-    }
-    at.needsUpdate = true;
-  }
-  // dışarıda ışık direkleri: dönerken yön duygusu verir
-  for (let i = 0; i < 18; i++) {
-    const a = i / 18 * TAU, x = Math.sin(a) * (R + 7), z = Math.cos(a) * (R + 7);
-    const pole = addOutline(new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.7, 9, 10), toon(0x8d97bd)), 0.08);
-    pole.position.set(x, 4.5, z);
-    const lamp = addOutline(new THREE.Mesh(new THREE.SphereGeometry(1.4, 16, 12), new THREE.MeshBasicMaterial({ color: [0x6ff4ff, 0xffd23f, 0xff6ad5][i % 3] })), 0.1);
-    lamp.position.set(x, 9.8, z);
-    level.add(pole, lamp);
-  }
-  const animate = [buildStands(level, R), buildArches(level, R), buildBeams(level, R), buildCrystals(level, R)];
-  buildStars(level);
-  return { update(dt) { for (const run of animate) run(dt); }, shrink(time) { setRadius(radiusAt(time)); } };
-}
-
-// sabit tohumlu rastgelelik: arena her açılışta aynı görünür
-function seeded(seed) { return () => (seed = (seed * 16807) % 2147483647) / 2147483647; }
-
-// duvarın dışında üç basamaklı tribün; seyirciler dalga dalga zıplar
-function buildStands(level, R) {
-  const rnd = seeded(41), tiers = 3, seats = 230;
-  const colors = [0xff4d5e, 0xffd23f, 0x6ff4ff, 0xff6ad5, 0x5be37a, 0xb57bff, 0xffffff];
-  for (let t = 0; t < tiers; t++) {
-    const inner = R + 13 + t * 6, height = 1.5 + t * 2.4;
-    const step = new THREE.Mesh(new THREE.CylinderGeometry(inner, inner, height, 128, 1, true), toon(t % 2 ? 0x353c78 : 0x414a8e, { side: THREE.DoubleSide }));
-    step.position.y = height / 2;
-    const top = new THREE.Mesh(new THREE.RingGeometry(inner, inner + 6, 128), toon(0x2c3266, { side: THREE.DoubleSide }));
-    top.rotation.x = -Math.PI / 2; top.position.y = height;
-    level.add(step, top);
-  }
-  const crowd = new THREE.InstancedMesh(new THREE.SphereGeometry(0.85, 8, 6), toon(0xffffff, { emissive: 0x1a1c3a }), tiers * seats);
-  crowd.frustumCulled = false;
-  const people = [], o = new THREE.Object3D(), c = new THREE.Color();
-  for (let t = 0; t < tiers; t++) for (let i = 0; i < seats; i++) {
-    const a = (i + rnd() * 0.7) / seats * TAU, r = R + 15 + t * 6 + rnd() * 2;
-    people.push({ x: Math.sin(a) * r, y: 2.2 + t * 2.4, z: Math.cos(a) * r, a });
-    crowd.setColorAt(people.length - 1, c.set(colors[Math.floor(rnd() * colors.length)]));
-  }
-  level.add(crowd);
-  let time = 0;
-  const run = dt => {
-    time += dt;
-    people.forEach((p, i) => {
-      o.position.set(p.x, p.y + Math.max(0, Math.sin(time * 4 - p.a * 9)) * 0.9, p.z);
-      o.updateMatrix(); crowd.setMatrixAt(i, o.matrix);
-    });
-    crowd.instanceMatrix.needsUpdate = true;
-  };
-  run(0);
-  return run;
-}
-
-// dört yönde neon tabelalı kapılar
-function buildArches(level, R) {
-  const cv = document.createElement('canvas'); cv.width = 512; cv.height = 96;
-  const g = cv.getContext('2d');
-  g.fillStyle = '#1b1f3a'; g.fillRect(0, 0, 512, 96);
-  g.strokeStyle = '#6ff4ff'; g.lineWidth = 8; g.strokeRect(4, 4, 504, 88);
-  g.fillStyle = '#ffd23f'; g.textAlign = 'center'; g.textBaseline = 'middle';
-  g.font = '700 58px Fredoka, "Segoe UI", sans-serif';
-  g.fillText('İZ ARENASI', 256, 52);
-  const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace;
-  const rings = [];
-  for (let i = 0; i < 4; i++) {
-    const a = i * Math.PI / 2, arch = new THREE.Group();
-    arch.position.set(Math.sin(a) * (R + 10), 0, Math.cos(a) * (R + 10));
-    arch.rotation.y = a + Math.PI;                       // yüzü arenanın içine bakar
-    const sign = new THREE.Mesh(new THREE.PlaneGeometry(40, 7.5), new THREE.MeshBasicMaterial({ map: tex }));
-    sign.position.y = 17;
-    for (const side of [1, -1]) {
-      const post = addOutline(new THREE.Mesh(new THREE.CylinderGeometry(0.9, 1.2, 21, 12), toon(0xff4f8b)), 0.1);
-      post.position.set(side * 21.5, 10.5, 0);
-      const ring = new THREE.Mesh(new THREE.TorusGeometry(2.4, 0.35, 10, 32), new THREE.MeshBasicMaterial({ color: 0x6ff4ff }));
-      ring.position.set(side * 21.5, 23.5, 0);
-      rings.push(ring);
-      arch.add(post, ring);
-    }
-    arch.add(sign);
-    level.add(arch);
-  }
-  return dt => { for (const ring of rings) ring.rotation.y += dt * 1.6; };
-}
-
-// gökyüzünü tarayan ışıldaklar
-function buildBeams(level, R) {
-  const beams = [];
-  for (let i = 0; i < 6; i++) {
-    const a = (i + 0.5) / 6 * TAU, pivot = new THREE.Group();
-    pivot.position.set(Math.sin(a) * (R + 34), 8, Math.cos(a) * (R + 34));
-    const cone = new THREE.Mesh(new THREE.CylinderGeometry(7, 0.6, 110, 18, 1, true).translate(0, 55, 0),
-      new THREE.MeshBasicMaterial({ color: [0x6ff4ff, 0xff6ad5, 0xffd23f][i % 3], transparent: true, opacity: 0.1, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, fog: false }));
-    pivot.add(cone);
-    level.add(pivot);
-    beams.push({ pivot, phase: i * 1.7 });
-  }
-  let time = 0;
-  const run = dt => {
-    time += dt;
-    for (const b of beams) b.pivot.rotation.set(Math.sin(time * 0.5 + b.phase) * 0.55, 0, Math.cos(time * 0.37 + b.phase) * 0.55);
-  };
-  run(0);
-  return run;
-}
-
-// tribünlerin arkasında süzülen kristaller
-function buildCrystals(level, R) {
-  const rnd = seeded(77), list = [];
-  for (let i = 0; i < 16; i++) {
-    const a = (i + rnd() * 0.5) / 16 * TAU, r = R + 50 + rnd() * 40, size = 2.5 + rnd() * 3.5;
-    const gem = addOutline(new THREE.Mesh(new THREE.OctahedronGeometry(size), toon([0x6ff4ff, 0xff6ad5, 0xffd23f, 0xb57bff][i % 4], { emissive: 0x23264a })), 0.18);
-    gem.position.set(Math.sin(a) * r, 18 + rnd() * 22, Math.cos(a) * r);
-    gem.scale.y = 1.7;
-    level.add(gem);
-    list.push({ gem, y: gem.position.y, phase: rnd() * TAU });
-  }
-  let time = 0;
-  return dt => {
-    time += dt;
-    for (const x of list) { x.gem.rotation.y += dt * 0.6; x.gem.position.y = x.y + Math.sin(time + x.phase) * 2; }
-  };
-}
-
-function buildStars(level) {
-  const rnd = seeded(5), count = 700, position = new Float32Array(count * 3);
-  for (let i = 0; i < count; i++) {
-    const a = rnd() * TAU, h = 0.08 + rnd() * 0.9, r = Math.sqrt(1 - h * h) * 640;
-    position.set([Math.sin(a) * r, h * 640, Math.cos(a) * r], i * 3);
-  }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.BufferAttribute(position, 3));
-  level.add(new THREE.Points(g, new THREE.PointsMaterial({ color: 0xffffff, size: 2.2, sizeAttenuation: false, transparent: true, opacity: 0.85, fog: false })));
-}
 
 // araçların halesi, izlerden yükselen kıvılcımlar ve elenme patlaması
 export function createArenaFx(scene) {
@@ -226,23 +41,49 @@ export function createArenaFx(scene) {
   });
   let next = 0;
 
+  // güç kutuları: dönen küp, çevresinde hale ve uzaktan görünen ışık sütunu
+  const mark = document.createElement('canvas'); mark.width = mark.height = 128;
+  {
+    const m = mark.getContext('2d');
+    m.fillStyle = '#ffb21f'; m.fillRect(0, 0, 128, 128);
+    m.strokeStyle = '#fff3b0'; m.lineWidth = 12; m.strokeRect(6, 6, 116, 116);
+    m.fillStyle = '#ffffff'; m.font = '700 92px Fredoka, "Segoe UI", sans-serif'; m.textAlign = 'center'; m.textBaseline = 'middle'; m.fillText('?', 64, 70);
+  }
+  const markTexture = new THREE.CanvasTexture(mark); markTexture.colorSpace = THREE.SRGBColorSpace;
+  const boxes = Array.from({ length: BOX.max }, () => {
+    const group = new THREE.Group();
+    const cube = new THREE.Mesh(new THREE.BoxGeometry(2.4, 2.4, 2.4), new THREE.MeshBasicMaterial({ map: markTexture }));
+    const shell = new THREE.Mesh(new THREE.BoxGeometry(3.3, 3.3, 3.3), new THREE.MeshBasicMaterial({ ...additive, color: 0xffd23f, opacity: 0.28 }));
+    const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 1.6, 30, 16, 1, true).translate(0, 15, 0), new THREE.MeshBasicMaterial({ ...additive, color: 0xffd23f, opacity: 0.22, side: THREE.DoubleSide }));
+    const base = new THREE.Mesh(new THREE.PlaneGeometry(9, 9).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ ...additive, map: haloTexture, color: 0xffd23f }));
+    base.position.y = 0.12;
+    group.add(cube, shell, beam, base); group.visible = false; scene.add(group);
+    return { group, cube, shell };
+  });
+  // kalkan balonları
+  const bubbles = new Map();
+  const bubbleGeometry = new THREE.IcosahedronGeometry(3, 2);
+
   const hideSpark = i => { o.scale.setScalar(0); o.updateMatrix(); sparks.setMatrixAt(i, o.matrix); };
   function clear() {
     pool.forEach((p, i) => { p.life = 0; hideSpark(i); sparks.setColorAt(i, color.set(0xffffff)); });
     sparks.instanceMatrix.needsUpdate = true;
     for (const b of bursts) { b.age = Infinity; b.ring.visible = b.inner.visible = b.pillar.visible = false; }
     for (const h of halos.values()) h.visible = false;
+    for (const b of bubbles.values()) b.visible = false;
+    for (const b of boxes) b.group.visible = false;
   }
   clear();
 
   return {
     clear,
-    burst(x, z, tint) {
+    // size: halkaların büyüklüğü (iz silicide silinen alan kadar); count: parça sayısı; tall: ışık sütunu (önü kapatır)
+    burst(x, z, tint, size = 1, count = 90, tall = true) {
       const b = bursts[next]; next = (next + 1) % bursts.length;
-      b.age = 0;
-      for (const m of [b.ring, b.inner, b.pillar]) { m.visible = true; m.position.set(x, 0.2, z); }
+      b.age = 0; b.size = size; b.tall = tall;
+      for (const m of [b.ring, b.inner, b.pillar]) { m.visible = m !== b.pillar || tall; m.position.set(x, 0.2, z); }
       b.ring.material.color.set(tint); b.pillar.material.color.set(tint); b.inner.material.color.set(0xffffff);
-      for (let k = 0; k < 90; k++) {
+      for (let k = 0; k < count; k++) {
         const a = Math.random() * TAU, speed = 6 + Math.random() * 24;
         spawn(x, 1, z, Math.sin(a) * speed, 4 + Math.random() * 20, Math.cos(a) * speed, 0.7 + Math.random() * 0.8, 0.4 + Math.random() * 0.8, k % 4 ? tint : 0xffffff, 22);
       }
@@ -260,11 +101,32 @@ export function createArenaFx(scene) {
           const at = tails.get(car.id);
           halo.visible = !car.out && !!at;
           if (!halo.visible) continue;
-          halo.material.color.set(car.color);
+          halo.material.color.set(car.ghost > 0 ? 0xffffff : car.giant > 0 ? 0xff8a1f : car.color);
           halo.material.opacity = car === mine ? 1 : 0.7;
           halo.position.set(at.cx, 0.14, at.cz);
-          halo.scale.setScalar((car === mine ? 1.2 : 1) * (1 + 0.08 * Math.sin(now * 8 + car.id)));
+          halo.scale.setScalar((car === mine ? 1.2 : 1) * (car.giant > 0 ? 1.5 : 1) * (1 + 0.08 * Math.sin(now * 8 + car.id)));
         }
+        for (const car of world.cars) {
+          let bubble = bubbles.get(car.id);
+          // son 2 saniyede yanıp sönerek biteceğini belli eder
+          const at = tails.get(car.id), on = !car.out && car.shield > 0 && !!at && (car.shield > 2 || Math.floor(now * 6) % 2 === 0);
+          if (!bubble && on) {
+            bubble = new THREE.Mesh(bubbleGeometry, new THREE.MeshBasicMaterial({ ...additive, color: 0x59e8ff, opacity: 0.3, wireframe: true }));
+            scene.add(bubble); bubbles.set(car.id, bubble);
+          }
+          if (!bubble) continue;
+          bubble.visible = on;
+          if (on) { bubble.position.set(at.cx, 1.2 + car.kart.y, at.cz); bubble.rotation.y = now * 1.5; }
+        }
+        boxes.forEach((view, i) => {
+          const box = world.boxes[i];
+          view.group.visible = !!box;
+          if (!box) return;
+          view.group.position.set(box.x, 0, box.z);
+          view.cube.position.y = view.shell.position.y = 2.6 + Math.sin(now * 3 + box.id) * 0.5;
+          view.cube.rotation.set(now * 0.7, now * 1.3 + box.id, 0);
+          view.shell.rotation.set(-now * 0.5, -now * 0.9, now * 0.4);
+        });
         // izlerin rastgele yerlerinden yukarı süzülen aura tanecikleri
         const lit = world.cars.filter(c => c.trail.length > 1);
         trailAcc = lit.length ? Math.min(trailAcc + dt * 110, 12) : 0;
@@ -295,8 +157,8 @@ export function createArenaFx(scene) {
         const u = b.age / 0.9;
         if (u >= 1) { b.age = Infinity; b.ring.visible = b.inner.visible = b.pillar.visible = false; continue; }
         const ease = 1 - (1 - u) ** 3;
-        b.ring.scale.setScalar(2 + ease * 20); b.ring.material.opacity = 1 - u;
-        b.inner.scale.setScalar(1 + ease * 11); b.inner.material.opacity = (1 - u) ** 2;
+        b.ring.scale.setScalar((2 + ease * 20) * b.size); b.ring.material.opacity = (1 - u) * (b.tall ? 1 : 0.7);
+        b.inner.scale.setScalar((1 + ease * 11) * b.size); b.inner.material.opacity = (1 - u) ** 2;
         b.pillar.scale.set(2.6 * (1 - u) + 0.1, 1, 2.6 * (1 - u) + 0.1); b.pillar.material.opacity = 0.75 * (1 - u);
       }
     },
@@ -344,16 +206,24 @@ export function createTrails(scene) {
       const life = trailLife(world.time), wave = performance.now() / 160;
       for (const car of world.cars) {
         const t = get(car.id), tail = !car.out && tails.get(car.id);
-        let points = car.trail;
-        if (tail && points.length) points = [...points, { x: tail.x, z: tail.z, t: world.time }];
-        if (points.length > MAX_POINTS) points = points.slice(-MAX_POINTS);
+        // kopuk yerlerde (silinen ya da üstünden atlanan) şerit görünmez bir parçayla geçer
+        const points = [];
+        let until = -Infinity;
+        for (const p of car.trail) {
+          // öndeki daha uzun ömürlü nokta silinmeden arkadakiler de silinmez
+          until = Math.max(until, p.t + pointLife(p, life));
+          if (p.cut && points.length) points.push({ ...points[points.length - 1], hide: true }, { ...p, until, hide: true });
+          points.push({ ...p, until });
+        }
+        if (tail && points.length && !car.broken && car.jump <= 0) points.push({ x: tail.x, z: tail.z, until: Infinity, w: car.giant > 0 });
+        if (points.length > MAX_POINTS) points.splice(0, points.length - MAX_POINTS);
         tint.set(car.color); hot.copy(tint).lerp(white, 0.55);
         for (let i = 0; i < points.length; i++) {
           const p = points[i], a = points[Math.max(0, i - 1)], b = points[Math.min(points.length - 1, i + 1)];
           const L = Math.hypot(b.x - a.x, b.z - a.z) || 1, nx = -(b.z - a.z) / L, nz = (b.x - a.x) / L;
-          const fade = Math.max(0, Math.min(1, (life - (world.time - p.t)) / 0.8));
+          const fade = p.hide ? 0 : Math.max(0, Math.min(1, (p.until - world.time) / 0.8));
           const flicker = 1 + 0.22 * Math.sin(wave + i * 0.7 + car.id);
-          const w = TRAIL.half;
+          const w = TRAIL.half * (p.w ? BOX.giantWidth : 1), tall = p.w ? 1.9 : 1;
           // yerdeki renkli şerit: çarpılan genişliğin kendisi
           // iz boyunca araca doğru akan enerji dalgası
           const pulse = Math.max(0, Math.sin((p.s ?? car.dist) * 0.45 - wave * 1.4)) ** 4;
@@ -363,12 +233,12 @@ export function createTrails(scene) {
           t.core.color.setXYZW(i * 2 + 1, tint.r, tint.g, tint.b, fade);
           // ortadan yükselen parlak sırt
           t.edge.position.setXYZ(i * 2, p.x, 0.1, p.z);
-          t.edge.position.setXYZ(i * 2 + 1, p.x, 0.75, p.z);
+          t.edge.position.setXYZ(i * 2 + 1, p.x, 0.75 * tall, p.z);
           t.edge.color.setXYZW(i * 2, hot.r + (1 - hot.r) * pulse, hot.g + (1 - hot.g) * pulse, hot.b + (1 - hot.b) * pulse, fade);
           t.edge.color.setXYZW(i * 2 + 1, tint.r, tint.g, tint.b, fade * 0.7);
           // üstünde dalgalanan aura
           t.glow.position.setXYZ(i * 2, p.x, 0.1, p.z);
-          t.glow.position.setXYZ(i * 2 + 1, p.x, 2.1 * flicker + pulse * 0.9, p.z);
+          t.glow.position.setXYZ(i * 2 + 1, p.x, (2.1 * flicker + pulse * 0.9) * tall, p.z);
           t.glow.color.setXYZW(i * 2, tint.r, tint.g, tint.b, fade * (0.6 + pulse * 0.4));
           t.glow.color.setXYZW(i * 2 + 1, tint.r, tint.g, tint.b, 0);
         }

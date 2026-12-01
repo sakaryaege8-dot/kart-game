@@ -1,8 +1,9 @@
 // Harita temalarının renkleri. Yalnızca görünüm.
 export const THEMES = {
-  arena: {                                                 // İz Arenası: gece, koyu zemin
-    sky: { top: 0x0d1033, mid: 0x2a2b6b, low: 0x6a4a9c, cloud: null },
-    ground: ['#171b3b', '#151833'], bounce: 0x4a4f9a, sun: 0xdfe6ff, ambient: 0xcdd6ff,
+  arena: {                                                 // İz Arenası: boşlukta duran platform
+    sky: { top: 0x03040f, mid: 0x090c2a, low: 0x171040, cloud: null },
+    ground: ['#171b3b', '#151833'], bounce: 0x6a4ab0, sun: 0xe4e9ff, ambient: 0xcdd6ff,
+    space: true,                                           // zemin gizli
   },
   meadow: {
     banner: 'KART YARIŞI',

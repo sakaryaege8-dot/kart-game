@@ -165,7 +165,9 @@ export function createRoomManager({ finishGrace = 60, allHumansGrace = 60, maxRa
   // arena turu: kazanan belli olduktan bir saniye sonra biter
   function tickArena(room, inputs, tick) {
     const race = room.race, world = race.world;
-    race.events.push(...stepArena(world, inputs, STEP, cfg));
+    const events = stepArena(world, inputs, STEP, cfg);
+    if (events.some(e => e.type === 'power' && e.power === 'wipe')) race.wiped = true;
+    race.events.push(...events);
     if (world.over) race.overTick ??= tick;
     const over = (race.overTick !== null && tick - race.overTick >= 60) || tick >= maxRaceSec * 60;
     if (over || tick % SNAPSHOT_EVERY === 0) sendSnapshot(room);
@@ -174,11 +176,13 @@ export function createRoomManager({ finishGrace = 60, allHumansGrace = 60, maxRa
 
   // arenada izlerin yalnızca son paketten bu yana eklenen noktaları gider (full: tamamı)
   function arenaData(race, full) {
+    full ||= race.wiped;                      // iz silindiyse istemcinin kopyası baştan yazılır
     const world = race.world, round = v => Math.round(v * 100) / 100;
     return {
       r: race.id, t: race.tick, time: world.time, over: world.over, winner: world.winner, full,
-      cars: world.cars.map(c => ({ k: c.kart, b: c.bot ? 1 : 0, i: c.bits, d: c.dist, o: c.out })),
-      tr: world.cars.map(c => c.trail.filter(p => full || p.t > race.sentAt).map(p => [round(p.x), round(p.z), round(p.s), p.t])),
+      cars: world.cars.map(c => ({ k: c.kart, b: c.bot ? 1 : 0, i: c.bits, d: c.dist, o: c.out, pw: [c.power, c.shield, c.ghost, c.giant, c.jump, c.broken] })),
+      tr: world.cars.map(c => c.trail.filter(p => full || p.t > race.sentAt).map(p => [round(p.x), round(p.z), round(p.s), p.t, p.w ? 1 : 0, p.cut ? 1 : 0])),
+      bx: world.boxes,
     };
   }
 
@@ -197,7 +201,7 @@ export function createRoomManager({ finishGrace = 60, allHumansGrace = 60, maxRa
       p.send('snap', { ...data, m: p.maxInputTick ? p.maxInputTick - race.tick : null, ev: race.events });
     }
     race.events = [];
-    if (race.world.arena) race.sentAt = race.world.time;
+    if (race.world.arena) { race.sentAt = race.world.time; race.wiped = false; }
   }
 
   function stopLoop(room) { if (room.race && room.race.timer) { clearInterval(room.race.timer); room.race.timer = null; } }

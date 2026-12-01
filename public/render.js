@@ -18,7 +18,8 @@ import { createGroundGeometry, drapeLevel, tiltAt } from './hills.js';
 import { buildRailway, atCrossing } from './train.js';
 import { buildStorm } from './storm.js';
 import { buildTornadoes } from './tornado.js';
-import { buildArena, createTrails, createArenaFx } from './arena-view.js';
+import { createTrails, createArenaFx } from './arena-view.js';
+import { buildArena } from './arena-world.js';
 import { TRAIL } from '/shared/arena.js';
 
 export function createRenderer(canvas, initialTrack) {
@@ -122,7 +123,7 @@ function buildArenaLevel() {
   const none = () => {};
   rollGumballs = rollSnowballs = runGeysers = dropRocks = bobSprings = tipDominoes = runBelts = runLasers = runJump = runTrain = runStorm = runTornadoes = none;
   roadSurface = { emissive: new THREE.Color() };
-  scenery = decor;
+  scenery = { update: dt => decor.update(dt, camera), shrink: decor.shrink };
   padTexture = { offset: { y: 0 } };
   snowfall = null; dustColor = undefined;
 }
@@ -468,7 +469,8 @@ function render({ cars, me, alpha, dt, steer, maxSpeed, offset, items, arena = n
     }
     // online arenada her aracın kendi ağ düzeltmesi vardır
     const pos = renderKart(v, car.kart, isMe ? steer : 0, alpha, dt, car.offset || (isMe ? offset : null));
-    v.root.visible = !car.out;                       // arenada elenen araç ortadan kalkar
+    // arenada elenen araç ortadan kalkar, hayalet olan yanıp söner
+    v.root.visible = !car.out && !(car.ghost > 0 && Math.floor(performance.now() / 90) % 2);
     if (arena) tails.set(car.id, { x: pos.x - Math.sin(pos.heading) * TRAIL.tail, z: pos.z - Math.cos(pos.heading) * TRAIL.tail, cx: pos.x, cz: pos.z });
     // isim etiketi yalnızca diğer gerçek oyuncularda (botlarda ve kendi arabanda yok)
     const named = car.human && !isMe && !car.out;
@@ -602,6 +604,8 @@ return {
     effects.splash(x, z, color);
     spawnSmoke(v, 14, true);
   },
+  // arenada kutu alma ve güç kullanma halkası
+  powerBurst(x, z, color, size) { arenaFx.burst(x, z, color, size, 18, false); },
   smokeBurst(carId, count) { const v = views.get(carId); if (v) spawnSmoke(v, count, true); },
   shake(amount) { cam.shake = Math.max(cam.shake, amount); },
   cut() { cam.inited = false; },                   // kamera kaymadan yeni araca atlar

@@ -2,7 +2,7 @@
 // tuşlarıyla yürütülür): izler ekranda sunucunun hüküm verdiği yerde görünsün. Kimin elendiğine yalnızca sunucu karar verir.
 // DOM kullanmaz; testlerde Node'da da çalışır.
 import { defaultTuning, encodeInput, decodeInput, angDiff, clamp, goTime, NEUTRAL_INPUT } from '../shared/sim.js';
-import { createArenaFromRoster, moveArena, trailLife } from '../shared/arena.js';
+import { createArenaFromRoster, moveArena, trailLife, pointLife } from '../shared/arena.js';
 
 const STEP = 1 / 60;
 const TARGET_MARGIN = 5;      // girdilerimiz sunucunun bu kadar tick önünde varsın
@@ -67,16 +67,17 @@ export function createOnlineArenaSession({ start, rtt, send, onCorrection, onSwi
     const first = !latest;
     latest = snap;
     const life = trailLife(snap.time);
-    Object.assign(world, { time: snap.time, over: snap.over, winner: snap.winner });
+    Object.assign(world, { time: snap.time, over: snap.over, winner: snap.winner, boxes: snap.bx });
     world.cars.forEach((car, i) => {
       const data = snap.cars[i];
       Object.assign(car.kart, data.k);
-      Object.assign(car, { dist: data.d, held: data.i, out: data.o });
+      const [power, shield, ghost, giant, jump, broken] = data.pw;
+      Object.assign(car, { dist: data.d, held: data.i, out: data.o, power, shield, ghost, giant, jump, broken });
       if (snap.full) car.confirmed = [];
       const newest = car.confirmed.length ? car.confirmed[car.confirmed.length - 1].t : -Infinity;
-      for (const [x, z, s, t] of snap.tr[i]) if (t > newest) car.confirmed.push({ x, z, s, t });
+      for (const [x, z, s, t, w, cut] of snap.tr[i]) if (t > newest) car.confirmed.push({ x, z, s, t, w: !!w, cut: !!cut });
       let expired = 0;
-      while (expired < car.confirmed.length && snap.time - car.confirmed[expired].t > life) expired++;
+      while (expired < car.confirmed.length && snap.time - car.confirmed[expired].t > pointLife(car.confirmed[expired], life)) expired++;
       if (expired) car.confirmed.splice(0, expired);
       car.trail = car.confirmed.slice();
     });
@@ -126,7 +127,7 @@ export function createOnlineArenaSession({ start, rtt, send, onCorrection, onSwi
       reconcile(snap);
       for (const e of snap.ev) {
         const ours = mine && (e.car === mine.id || e.other === mine.id);
-        if (e.type === 'out' || e.type === 'arenaOver' || (e.type === 'bump' && ours)) pendingEvents.push(e);
+        if (['out', 'arenaOver', 'box', 'power', 'shield'].includes(e.type) || (e.type === 'bump' && ours)) pendingEvents.push(e);
       }
     },
 

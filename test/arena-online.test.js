@@ -103,6 +103,36 @@ for (const c of [host, guest]) {
   ok(compared > 100 && wrong === 0, `izler sunucuyla aynı (${compared} nokta)`);
 }
 
+console.log('Güçler');
+{
+  const mine = () => host.session.mine, theirs = () => world().cars[0];
+  world().boxes = [{ id: 900, x: 10, z: 10 }];
+  await until(() => host.session.world.boxes.some(b => b.id === 900) || !world().boxes.length, 3000, 'kutu');
+  ok(true, 'kutular istemciye geliyor');
+  Object.assign(theirs(), { power: 'ghost', shield: 0 });
+  await until(() => mine().power === 'ghost', 3000, 'güç');
+  const drive = host.input;
+  host.input = () => ({ ...drive(), use: true });
+  await until(() => mine().ghost > 0 && theirs().ghost > 0, 3000, 'kullanma');
+  ok(!theirs().power && host.events.some(e => e.type === 'power' && e.power === 'ghost'), 'E ile kullanılan güç sunucuda işliyor');
+  host.input = drive;
+  await sleep(200);
+  Object.assign(theirs(), { power: 'wipe', ghost: 3 });
+  await until(() => mine().power === 'wipe', 3000, 'silici');
+  host.input = () => ({ ...drive(), use: true });
+  await until(() => host.events.some(e => e.type === 'power' && e.power === 'wipe'), 3000, 'silme');
+  host.input = drive;
+  const before = host.session.stats.snaps;
+  await until(() => host.session.stats.snaps > before + 3, 3000, 'paket');
+  let extra = 0;
+  for (const car of host.session.world.cars) {
+    const real = new Set(world().cars[car.id].trail.map(p => p.t));
+    const oldest = world().cars[car.id].trail[0]?.t ?? Infinity;
+    extra += car.confirmed.filter(p => p.t >= oldest && !real.has(p.t)).length;
+  }
+  ok(extra === 0, 'silinen izler istemcide de siliniyor');
+}
+
 console.log('Hüküm sunucuda');
 {
   const target = world().cars[guest.session.mine.id];
@@ -149,6 +179,8 @@ console.log('Şampiyon');
 await finish(0);
 await until(() => late.session.ended, 3000, 'izleyiciye tur sonu');
 await until(() => host.starts.length === 4, 6000, '3. tur');
+// her istemciye paket ayrı gecikmeyle varır: katılanınki de beklenir
+await until(() => late.session.mine && late.room.state === 'racing', 3000, 'katılanın turu');
 ok(late.room.players.find(p => p.id === late.room.youId).car !== null && late.session.mine, 'sonradan katılan sıradaki turda sürüyor');
 await finish(0);
 await sleep(2600);

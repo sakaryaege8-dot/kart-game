@@ -1,5 +1,5 @@
 // İz Arenası simülasyonu: iz, elenme, tur sonu ve botlar. Sunucu ve tarayıcı gerekmez.
-import { ARENA, TRAIL, MATCH, createMatch, scoreRound, nextRound, matchTable, trailGap, countdown, radiusAt, trailLife, createArena, resetArena, stepArena, buildGrid, crashOf } from '../shared/arena.js';
+import { ARENA, BOX, POWERS, wipeTrails, TRAIL, MATCH, createMatch, scoreRound, nextRound, matchTable, trailGap, countdown, radiusAt, trailLife, createArena, resetArena, stepArena, buildGrid, crashOf } from '../shared/arena.js';
 import { defaultTuning } from '../shared/sim.js';
 
 const STEP = 1 / 60, cfg = defaultTuning();
@@ -55,6 +55,7 @@ const straight = { throttle: false, brake: false, steer: 0, drift: false, turbo:
   const w = pair(), [a, b] = w.cars;
   run(w, countdown() + 0.05);
   place(a, 0, 0, 0); place(b, 60, -60, 0);
+  w.nextBox = Infinity;                          // araya kutu (kalkan, hayalet) girmesin
   w.time = 40;                                  // turun ilerisi: iz tam daireden uzun
   a.kart.speed = 24;
   run(w, 7, () => ({ 0: { ...straight, steer: 1 } }), () => !!a.out);
@@ -125,6 +126,71 @@ const straight = { throttle: false, brake: false, steer: 0, drift: false, turbo:
   check('daralmadan önce kenardaki araç güvende', w.time > ARENA.shrinkAfter);
   run(w, 8, () => ({}), () => !!a.out);
   check('kapanan duvar dışarıda kalanı eler', a.out?.by === 'wall' && !b.out);
+}
+console.log('Kutular ve güçler');
+{
+  const w = pair(), [a, b] = w.cars;
+  const park = () => { run(w, countdown() + 0.05); place(a, -60, 0, 0); place(b, 60, 0, 0); for (const c of w.cars) { c.kart.speed = 0; c.kart.stallTimer = 999; } };
+  park();
+  w.time = BOX.every - 0.1; run(w, 0.3);
+  check('10. saniyede 2 kutu çıkar', w.boxes.length === BOX.count && w.boxes.every(x => Math.hypot(x.x, x.z) < ARENA.radius));
+  w.time = BOX.every * 2 - 0.05; run(w, 0.2); w.time = BOX.every * 3 - 0.05; run(w, 0.2);
+  check('sahada en fazla 4 kutu durur', w.boxes.length === BOX.max);
+  const first = w.boxes[0];
+  place(a, first.x, first.z, 0);
+  const got = run(w, 0.1).find(e => e.type === 'box');
+  check('kutuya değen güç alır', !!got && got.car === a.id && (POWERS[got.power].held ? a.power === got.power : a.shield) && !w.boxes.includes(first));
+  a.power = 'ghost'; const second = w.boxes[0]; place(a, second.x, second.z, 0); run(w, 0.1);
+  check('eli doluyken kutu alınmaz', w.boxes.includes(second));
+  w.time = ARENA.shrinkAfter + 80; run(w, 0.05);
+  check('kapanan alandaki kutular kaybolur', w.boxes.every(x => Math.hypot(x.x, x.z) < ARENA.minRadius));
+}
+// A'nın dümdüz izine dik gelen B: power verilir, istenirse kullanılır
+function cross(power, { use = true, shield = 0, giant = false, lane = 0 } = {}) {
+  const w = pair(), [a, b] = w.cars;
+  run(w, countdown() + 0.05);
+  place(a, -30, 0, Math.PI / 2); place(b, 60, -60, Math.PI);
+  a.kart.speed = 25;
+  if (giant) a.giant = 10;
+  run(w, 1.6);
+  place(b, -12 + lane, -14, 0); b.kart.speed = 25; b.power = power; b.shield = shield;
+  const events = run(w, 1.4, i => ({ 1: { ...straight, use: use && i === 12 } }), () => !!b.out || !!a.out);
+  return { w, a, b, events };
+}
+{
+  check('güçsüz araç ize çarpınca elenir', !!cross(null).b.out);
+  const ghost = cross('ghost');
+  check('hayalet izin içinden geçer', !ghost.b.out && !ghost.b.power && ghost.b.kart.z > 4, `z ${ghost.b.kart.z.toFixed(1)}`);
+  const jump = cross('jump');
+  check('sıçrayan izin üstünden atlar ve havada iz bırakmaz', !jump.b.out && jump.b.kart.z > 4 && jump.b.trail.some(p => p.cut));
+  const wipe = cross('wipe');
+  check('iz silici yolu açar', !wipe.b.out && wipe.b.kart.z > 4 && wipe.a.trail.some(p => p.cut) );
+  buildGrid(wipe.w);
+  check('silinen yerin iki ucu birbirine bağlanmaz', wipe.a.trail.every((p, i, t) => !i || p.cut || Math.hypot(p.x - t[i - 1].x, p.z - t[i - 1].z) < 5));
+  const shield = cross(null, { shield: BOX.shieldTime });
+  check('kalkan bir izden bir kez kurtarır', !shield.b.out && !shield.b.shield && shield.events.some(e => e.type === 'shield'));
+  {
+    const w = pair(), [a] = w.cars;
+    run(w, countdown() + 0.05); w.nextBox = Infinity;
+    a.shield = BOX.shieldTime; a.kart.stallTimer = w.cars[1].kart.stallTimer = 99;
+    run(w, BOX.shieldTime - 0.5); const open = a.shield > 0;
+    run(w, 1);
+    check(`kalkan ${BOX.shieldTime} saniye sonra söner`, BOX.shieldTime === 10 && open && a.shield === 0);
+  }
+  const giant = cross(null, { giant: true });
+  check('dev iz kalın bırakılır', giant.a.trail.filter(p => p.w).length > 20 && giant.b.out?.by === giant.a.id);
+  const w = pair(), [a] = w.cars;
+  run(w, countdown() + 0.05); a.power = 'giant';
+  run(w, 0.1, () => ({ 0: { ...straight, use: true } }));
+  check(`dev iz ${BOX.giantTime} saniye sürer`, BOX.giantTime === 5 && a.giant > 4.8 && a.giant <= 5);
+}
+{
+  const seen = new Set();
+  for (let seed = 1; seed <= 12; seed++) {
+    const w = createArena([], 8, seed);
+    for (let i = 0; i < 180 * 60 && !w.over; i++) for (const e of stepArena(w, {}, STEP, cfg)) if (e.type === 'power' || e.type === 'box') seen.add(e.type + ':' + e.power);
+  }
+  check('botlar kutu alıp güç kullanır', [...seen].some(k => k.startsWith('box:')) && [...seen].filter(k => k.startsWith('power:')).length >= 3, [...seen].filter(k => k.startsWith('power:')).join(' '));
 }
 {
   const rounds = 12, results = [];

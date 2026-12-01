@@ -151,6 +151,16 @@ export function createAudio() {
         [2200, 1400, 1900].forEach((f, i) => tone(f, 0.05, { type: 'square', vol: mine ? 0.1 : 0.04, to: f * 0.6, delay: 0.05 + i * 0.07 }));
         return;
       }
+      if (ev.type === 'box') { if (mine) [700, 880, 1180, 1560].forEach((f, i) => tone(f, 0.09, { type: 'triangle', vol: 0.17, delay: i * 0.055 })); return; }
+      if (ev.type === 'shield') { burst(0.4, 5000, { vol: mine ? 0.4 : 0.15, to: 600, type: 'bandpass', q: 2 }); tone(1300, 0.35, { type: 'sine', vol: mine ? 0.25 : 0.08, to: 260 }); return; }
+      if (ev.type === 'power') {
+        const v = mine ? 1 : 0.35;
+        if (ev.power === 'ghost') tone(500, 0.6, { type: 'sine', vol: 0.22 * v, to: 1500 });
+        else if (ev.power === 'wipe') { burst(0.7, 6000, { vol: 0.45 * v, to: 200 }); tone(900, 0.5, { type: 'sawtooth', vol: 0.15 * v, to: 60 }); }
+        else if (ev.power === 'giant') { tone(110, 0.7, { type: 'sawtooth', vol: 0.22 * v, to: 330 }); burst(0.5, 300, { vol: 0.25 * v, to: 1200 }); }
+        else if (ev.power === 'jump') tone(180, 0.5, { type: 'square', vol: 0.14 * v, to: 800 });
+        return;
+      }
       if (ev.type === 'itemUse' && ev.item === 'lightning') [1200, 900, 1400].forEach((f, i) => tone(f, 0.12, { type: 'sawtooth', vol: 0.14, delay: i * 0.1, to: f * 0.7 }));
       if (ev.type === 'itemBoom' && mine) { burst(0.5, 900, { vol: 0.45, to: 70 }); tone(120, 0.4, { type: 'sine', vol: 0.3, to: 30 }); }
       if (mine) {
