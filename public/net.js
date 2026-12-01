@@ -11,6 +11,88 @@ const SNAP_DISTANCE = 6;     // bundan büyük düzeltme yumuşatılmaz
 // bunlar kendi arabamız için tahminden gelir; sunucudaki kopyaları yok sayılır
 const PREDICTED_EVENTS = new Set(['pad', 'mini', 'big', 'startBoost', 'blowup', 'go', 'driftStart', 'wall', 'caramel', 'ice', 'belt', 'gumball', 'snow', 'lava', 'rock', 'domino', 'laser', 'train', 'tornado', 'ramp', 'ring', 'leap', 'spring', 'bounce', 'land', 'fall', 'respawn']);
 
+// İzleyici oturumu (elemede elenen oyuncu): girdi göndermez, bütün arabaları sunucu paketlerinden ara değerler.
+// me: o an izlenen araba; watchNext ile değiştirilir.
+export function createSpectatorSession({ track, start }) {
+  const cfg = defaultTuning();
+  const world = createWorld(track, start.roster, 1, { items: start.items });
+  const names = new Map(start.roster.filter(r => r.human).map(r => [r.id, r.name]));
+  const snaps = [];
+  let pendingEvents = [], latest = null, order = world.cars.map(c => c.id), watched = null;
+  let renderTick = start.tick - INTERP_TICKS;
+  const racing = id => world.cars[id].race.phase !== 'finished';
+  // sıralamada verilen yönde bir sonraki, hâlâ yarışan araba
+  function step(from, direction) {
+    const at = Math.max(0, order.indexOf(from));
+    for (let k = 1; k <= order.length; k++) {
+      const id = order[(at + direction * k + order.length * k) % order.length];
+      if (racing(id)) return id;
+    }
+    return from;
+  }
+
+  return {
+    online: true, spectator: true, world, cfg, offset: null,
+    stats: { snaps: 0 },
+    raceId: start.raceId,
+    running: true,
+    ended: false,
+    get me() { return world.cars[watched ?? order[0]]; },
+    get tick() { return latest ? latest.t : start.tick; },
+    alpha: 1,
+    order: () => order.map(id => world.cars[id]),
+    raceTime() { const me = this.me; return me.race.phase === 'finished' ? me.race.total : Math.max(0, me.kart.startClock - goTime()); },
+    // direction: -1 öndekine, 1 arkadakine
+    watchNext(direction) { watched = step(this.me.id, direction); },
+
+    onSnapshot(snap) {
+      if (snap.r !== start.raceId) return;
+      latest = snap; order = snap.order; this.stats.snaps++;
+      snaps.push(snap);
+      if (snaps.length > 60) snaps.shift();
+      for (const car of world.cars) {
+        const data = snap.cars[car.id];
+        if (data.b && car.human) { car.human = false; car.name += ' (bot)'; }
+        else if (!data.b && !car.human && names.has(car.id)) { car.human = true; car.name = names.get(car.id); }
+        Object.assign(car.race, data.r);
+      }
+      if (snap.it) world.items = snap.it;
+      if (watched === null) { for (const car of world.cars) Object.assign(car.kart, snap.cars[car.id].k); watched = order.find(racing) ?? order[0]; }
+      else if (!racing(watched)) watched = step(watched, 1);   // izlenen bitirince sıradakine geçilir
+      pendingEvents.push(...snap.ev);
+    },
+
+    end() { this.ended = true; this.running = false; },
+
+    update(dt, input, beforeStep) {
+      const events = pendingEvents; pendingEvents = [];
+      if (latest) {
+        const target = latest.t - INTERP_TICKS;
+        renderTick += this.ended ? 0 : dt * 60;
+        if (this.ended) renderTick = latest.t;
+        else if (Math.abs(target - renderTick) > 30) renderTick = target;
+        else renderTick += (target - renderTick) * Math.min(1, dt * 3);
+        while (snaps.length > 2 && snaps[1].t <= renderTick) snaps.shift();
+        const a = snaps[0], b = snaps[1] || a;
+        const f = b.t > a.t ? clamp((renderTick - a.t) / (b.t - a.t), 0, 1) : 1;
+        for (const car of world.cars) {
+          const kb = b.cars[car.id].k, before = a.cars[car.id].k;
+          const ka = before.teleportSeq === kb.teleportSeq ? before : kb;
+          Object.assign(car.kart, kb, {
+            x: lerp(ka.x, kb.x, f), z: lerp(ka.z, kb.z, f),
+            heading: ka.heading + angDiff(kb.heading, ka.heading) * f,
+            moveDir: ka.moveDir + angDiff(kb.moveDir, ka.moveDir) * f,
+            speed: lerp(ka.speed, kb.speed, f), slip: lerp(ka.slip, kb.slip, f), y: lerp(ka.y, kb.y, f),
+            startClock: lerp(ka.startClock, kb.startClock, f),   // trenler ve engeller akıcı kalsın
+          });
+        }
+      }
+      beforeStep?.(world.cars);
+      return events;
+    },
+  };
+}
+
 export function createOnlineSession({ track, start, rtt, send, onCorrection }) {
   const cfg = defaultTuning();
   const world = createWorld(track, start.roster, 1, { items: start.items });

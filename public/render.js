@@ -565,5 +565,6 @@ return {
   },
   smokeBurst(carId, count) { const v = views.get(carId); if (v) spawnSmoke(v, count, true); },
   shake(amount) { cam.shake = Math.max(cam.shake, amount); },
+  cut() { cam.inited = false; },                   // kamera kaymadan yeni araca atlar
 };
 }

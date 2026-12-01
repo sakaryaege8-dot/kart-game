@@ -4,7 +4,8 @@ import assert from 'node:assert/strict';
 import { io } from 'socket.io-client';
 import { startServer } from '../server/index.js';
 import { POINTS, createCup, cupRoster, scoreCup, cupOrder } from '../server/cup.js';
-import { MAPS } from '../shared/sim.js';
+import { MAPS, createMapTrack } from '../shared/sim.js';
+import { createSpectatorSession } from '../public/net.js';
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 async function until(check, ms, label) {
@@ -34,12 +35,37 @@ console.log('Puanlama');
   ok(late.carIds.get(9) === 0 && late.carIds.get(2) === 1 && late.roster[0].name === 'Geç', 'sonradan katılan boş koltuğu ve puanını devralıyor');
 }
 
+console.log('Eleme kuralı');
+{
+  const players = [{ id: 1, name: 'A', vehicle: 'car' }, { id: 2, name: 'B', vehicle: 'moto' }];
+  const cup = createCup('ko', players, true, 5);
+  ok(cup.ko && cup.total === 7 && cup.maps.join() === Object.keys(MAPS).join() && cup.slots.length === 8, '8 yarışçıyla 7 haritada sırayla 7 eleme');
+  ok(createCup('ko', [...players, { id: 3 }], false, 5).total === 2, 'botsuz 3 kişide 2 yarış');
+  let field = 8;
+  for (let race = 0; race < 7; race++) {
+    const { roster, carIds } = cupRoster(cup, players);
+    assert.ok(roster.length === field && roster.every((r, i) => r.id === i));
+    // oyuncu A hep sonuncu olmaz, ilk yarışta B sonuncu
+    const order = roster.map(r => ({ id: r.id, race: { phase: 'finished' } }));
+    if (race === 0) order.push(...order.splice(carIds.get(2), 1));
+    scoreCup(cup, order);
+    field--;
+    if (race === 0) assert.ok(cup.slots[1].out === 1 && !cup.final);
+    cup.index++; cup.scored = false;
+  }
+  ok(cup.slots[1].out === 1 && cup.slots.filter(s => s.out === null).length === 1 && cup.final, 'her yarışta sonuncu elendi, tek kişi kaldı');
+  ok(cupOrder(cup)[0].out === null && cupOrder(cup)[1].out === 7 && cupOrder(cup).at(-1).out === 1, 'sıralama: kazanan, sonra en geç elenenden en erkene');
+  ok(!cupRoster(cup, [...players, { id: 9, name: 'Geç' }]).carIds.has(9), 'sonradan katılan elemeye girmiyor');
+}
+
 console.log('Sunucuda turnuva akışı');
 const server = await startServer({ port: 0, host: '127.0.0.1', roomOptions: { cupBreak: 2, reconnectGrace: 30 } });
 const url = `http://127.0.0.1:${server.port}`;
 async function client() {
   const socket = io(url, { reconnection: false, transports: ['websocket'] });
-  const c = { socket, room: null, starts: [] };
+  const c = { socket, room: null, starts: [], snaps: [], ends: 0, session: null };
+  socket.on('snap', s => { c.snaps.push(s); c.session?.onSnapshot(s); });
+  socket.on('raceEnd', () => { c.ends++; c.session?.end(); });
   socket.on('room', r => (c.room = r));
   socket.on('raceStart', s => c.starts.push(s));
   await new Promise((res, rej) => { socket.once('connect', res); socket.once('connect_error', rej); });
@@ -104,6 +130,83 @@ await until(() => host.starts.length === 5, 3000, 'yeni turnuva');
 host.socket.emit('toLobby');
 await until(() => host.room.state === 'lobby', 2000, 'iptal');
 ok(!host.room.cup, 'oda sahibi turnuvayı yarıda iptal edebiliyor');
+
+console.log('Sunucuda eleme akışı');
+host.socket.emit('setFormat', 'ko');
+await until(() => host.room.format === 'ko', 2000, 'eleme seçimi');
+const before = host.starts.length;
+host.socket.emit('start');
+await until(() => host.starts.length === before + 1 && back.room.cup?.ko, 3000, 'eleme başlangıcı');
+ok(host.room.cup.total === 7 && host.starts.at(-1).roster.length === 8 && host.starts.at(-1).map === Object.keys(MAPS)[0], 'eleme 8 yarışçıyla ilk haritada başladı');
+{ // konuk sonuncu; sondan bir önceki bitirince yarış biter
+  const { world } = state().race, last = back.starts.at(-1).carId;
+  world.cars.filter(c => c.id !== last).forEach((c, k) => Object.assign(c.race, { phase: 'finished', total: 60 + k }));
+  await until(() => state().state === 'results' && host.room.state === 'results', 4000, 'erken bitiş');
+  ok(world.cars[last].race.phase !== 'finished', 'sonuncu beklenmeden yarış bitti');
+}
+ok(host.room.cup.table.at(-1).name === 'Konuk' && host.room.cup.table.at(-1).out === 1, 'sonuncu elendi');
+const guestStarts = back.starts.length, hostStarts = host.starts.length;
+await until(() => host.starts.length === hostStarts + 1, 4000, 'sıradaki eleme');
+await sleep(200);
+const watch = back.starts.at(-1);
+ok(host.starts.at(-1).map === Object.keys(MAPS)[1] && host.starts.at(-1).roster.length === 7 && back.starts.length === guestStarts + 1 && watch.spectate && watch.carId === null, 'elenen sonraki yarışa girmiyor, izleyici olarak alıyor');
+{ // izleyici oturumu: arabaları sunucudan izler, araç değiştirir
+  back.session = createSpectatorSession({ track: createMapTrack(watch.map), start: watch });
+  await sleep(6500);
+  const s = back.session, first = s.me.id, from = { x: s.me.kart.x, z: s.me.kart.z };
+  for (let k = 0; k < 60; k++) { s.update(1 / 60, {}); await sleep(16); }
+  ok(s.stats.snaps > 20 && Math.hypot(s.me.kart.x - from.x, s.me.kart.z - from.z) > 3, 'izlenen araç hareket ediyor');
+  s.watchNext(1);
+  const second = s.me.id; s.watchNext(-1);
+  ok(second !== first && s.me.id === first, 'izlenen araç ileri geri değiştirilebiliyor');
+  const car = state().race.world.cars[0], before = { x: car.kart.x, z: car.kart.z, bits: 0 };
+  back.socket.emit('input', [watch.raceId, state().race.tick + 2, 1]);
+  const late = await client();
+  await late.call('join', { code: made.code, name: 'Geç' });
+  await until(() => late.starts.length === 1 && late.snaps.length > 0, 3000, 'sonradan izleme');
+  ok(late.starts[0].spectate && state().race.world.cars.length === 7, 'sonradan katılan da yarışı izliyor, piste araba eklenmiyor');
+  late.socket.emit('leave');
+  const ends = back.ends;
+  const { world } = state().race;
+  world.cars.slice(0, 6).forEach((c, k) => Object.assign(c.race, { phase: 'finished', total: 60 + k }));
+  await until(() => back.ends === ends + 1, 4000, 'izleyiciye sonuç');
+  ok(s.ended, 'yarış bitince izleyiciye de sonuç geliyor');
+}
+host.socket.emit('toLobby');
+await until(() => host.room.state === 'lobby', 2000, 'iptal');
+console.log('Baştan sona eleme');
+back.session = null;
+host.socket.emit('start');
+const field = [];
+for (let race = 1; race <= 7; race++) {
+  await until(() => host.room.state === 'racing' && host.room.cup.race === race, 5000, race + '. yarış');
+  const { world } = state().race, mine = host.starts.at(-1).carId, guestCar = back.starts.at(-1).carId;
+  field.push(world.cars.length);
+  // ev sahibi hep birinci; konuk ikinci yarışta sonuncu olur
+  const rank = c => c.id === mine ? 0 : race === 2 && c.id === guestCar ? 2 : 1;
+  [...world.cars].sort((a, b) => rank(a) - rank(b)).slice(0, -1).forEach((c, k) => Object.assign(c.race, { phase: 'finished', total: 60 + k }));
+  await until(() => host.room.state === 'results' && host.room.cup.scored && host.room.cup.race === race, 4000, race + '. sonuç');
+  if (race === 2) ok(host.room.cup.table.find(s => s.name === 'Konuk').out === 2, 'insan oyuncu sonuncu olunca eleniyor');
+  if (race < 7) host.socket.emit('start');
+}
+ok(field.join() === '8,7,6,5,4,3,2', 'her yarışta bir araç eksiliyor: 8’den 2’ye');
+await sleep(2600);
+ok(host.room.cup.final && host.room.state === 'results' && host.room.cup.nextIn === null, 'yedinci yarıştan sonra eleme bitiyor');
+ok(host.room.cup.table[0].name === 'Sahip' && host.room.cup.table[0].out === null && host.room.cup.table[1].out === 7 && host.room.cup.table[2].out === 6, 'kürsü: şampiyon, son elenen, ondan önce elenen');
+ok(back.room.cup.final && back.ends > 0, 'elenen oyuncu da finali görüyor');
+const next = host.starts.length;
+host.socket.emit('start');
+await until(() => host.starts.length === next + 1, 3000, 'yeni eleme');
+ok(host.room.cup.race === 1 && host.starts.at(-1).roster.length === 8 && !back.starts.at(-1).spectate, 'yeni elemede herkes yeniden yarışıyor');
+host.socket.emit('toLobby');
+await until(() => host.room.state === 'lobby', 2000, 'iptal');
+host.socket.emit('setBots', false);
+back.socket.emit('leave');
+await until(() => host.room.players.length === 1 && !host.room.bots, 2000, 'tek kişi');
+const alone = host.starts.length;
+host.socket.emit('start');
+await sleep(300);
+ok(host.starts.length === alone && host.room.state === 'lobby', 'botsuz tek kişiyle eleme başlamıyor');
 
 host.socket.disconnect(); back.socket.disconnect(); guest.socket.disconnect();
 await server.close();

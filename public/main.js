@@ -7,7 +7,7 @@ import {
 } from '/shared/sim.js';
 import { createAudio, isStalled } from './audio.js';
 import { createRenderer } from './render.js';
-import { createOnlineSession } from './net.js';
+import { createOnlineSession, createSpectatorSession } from './net.js';
 import { vehiclePreviews, kartPictures, mapPreview } from './previews.js';
 
 const STEP = 1 / 60;
@@ -116,6 +116,11 @@ addEventListener('keydown', e => {
   // kaydırıcı/buton odaktaysa oklar ve Space onları değiştirmesin
   if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
   if (e.code === 'KeyR' && !e.repeat) { if (session.online) askHost('restart'); else restartSolo(); }
+  // izlerken ← → (A D) izlenen aracı değiştirir
+  if (session.spectator && !e.repeat) {
+    const direction = e.code === 'ArrowLeft' || e.code === 'KeyA' ? -1 : e.code === 'ArrowRight' || e.code === 'KeyD' ? 1 : 0;
+    if (direction) { session.watchNext(direction); view.cut(); }
+  }
   if (e.code === 'KeyH' && !e.repeat) togglePanel();
   if (e.code === 'KeyM' && !e.repeat) { audio.toggleMute(); showVolume(); }
   if (e.code === 'Escape' && !e.repeat) goMenu();
@@ -255,7 +260,7 @@ async function connect() {
     socket.on('raceStart', start => {
       setPanelMode(true);
       useMap(start.map);
-      useSession(createOnlineSession({
+      useSession(start.spectate ? createSpectatorSession({ track, start }) : createOnlineSession({
         track, start, rtt,
         send: msg => { if (socket.connected) socket.emit('input', msg); },
         onCorrection: (id, dx, dz, dh, dm) => view.shiftPrevious(id, dx, dz, dh, dm),
@@ -269,7 +274,7 @@ async function connect() {
       noteSnap();
       session.onSnapshot(snap);
       // yokken yarışı bitirmişsek sonuç ekranı açılır
-      if (resumed) { resumed = false; if (session.me.race.phase === 'finished') showResults(); }
+      if (resumed) { resumed = false; if (!session.spectator && session.me.race.phase === 'finished') showResults(); }
     });
     socket.on('replaced', () => { forgetSeat(); room = null; goMenu('Odadaki yerin başka bir pencerede açıldı.'); });
     socket.on('raceEnd', ({ raceId }) => {
@@ -394,7 +399,10 @@ const HOST_ACTIONS = {
   toLobby: { button: 'allLobbyBtn', ask: 'Herkesi lobiye döndürmek için<small>düğmeye tekrar bas</small>' },
 };
 // onay yazısı: süren turnuvada lobiye dönmenin turnuvayı sileceği söylenir
-const askText = action => action === 'toLobby' && cupRunning() ? 'Turnuva iptal olacak<small>emin misin? düğmeye tekrar bas</small>' : HOST_ACTIONS[action]?.ask;
+const seriesName = () => room?.cup?.ko ? 'Eleme' : 'Turnuva';
+const mySlot = () => room?.cup?.table.find(s => s.owner === room.youId);
+const racingInKo = () => !!mySlot() && !mySlot().out;
+const askText = action => action === 'toLobby' && cupRunning() ? `${seriesName()} iptal olacak<small>emin misin? düğmeye tekrar bas</small>` : HOST_ACTIONS[action]?.ask;
 const CONFIRM_MS = 2500;
 let pending = null;                 // onay bekleyen işlem
 const isHost = () => !!room && room.hostId === room.youId;
@@ -422,7 +430,7 @@ el('netCancel').addEventListener('click', () => goMenu());
 // yarışçı listesi: renk, yarışta alacağı aracın rengidir; boş yerler botla dolacaksa öyle yazar
 function showPlayers() {
   const rows = room.players.map((p, k) =>
-    `<li class="${p.id === room.youId ? 'me' : ''}" style="--car:${hex(DRIVERS[room.cup ? p.car ?? k : k].color)}"><i></i><span class="who">${esc(p.name)}${p.id === room.youId ? ' (sen)' : ''}</span>`
+    `<li class="${p.id === room.youId ? 'me' : ''}" style="--car:${hex(room.cup?.table.find(s => s.owner === p.id)?.color ?? DRIVERS[k].color)}"><i></i><span class="who">${esc(p.name)}${p.id === room.youId ? ' (sen)' : ''}</span>`
     + `<small>${VEHICLES[cleanVehicle(p.vehicle)].name}</small>${p.id === room.hostId ? '<b>Oda sahibi</b>' : ''}${p.away ? '<b class="away">Bağlantı koptu</b>' : p.racing ? '<b class="racing">Yarışta</b>' : ''}</li>`);
   while (rows.length < DRIVERS.length) rows.push(`<li class="empty"><i></i><span class="who">${room.bots ? 'Bot' : 'Boş yer'}</span></li>`);
   el('playerList').innerHTML = rows.join('');
@@ -467,22 +475,26 @@ function onRoom(next) {
   el('itemsBox').disabled = !host || room.state === 'racing';
   el('startBtn').hidden = !host;
   el('startBtn').disabled = room.state === 'racing';
-  const tournament = room.format > 1;
+  const tournament = room.format !== 1, ko = room.format === 'ko';
   const locked = !host || room.state === 'racing' || cupRunning();
   for (const b of el('formats').children) {
-    b.setAttribute('aria-pressed', String(Number(b.dataset.format) === room.format));
+    b.setAttribute('aria-pressed', String(b.dataset.format === String(room.format)));
     b.disabled = locked;
   }
   el('mapNote').hidden = !tournament;
+  setText(el('mapNote'), ko ? 'sırayla gelir' : 'rastgele ve tekrarsız gelir');
   el('botsBox').disabled = el('itemsBox').disabled = locked;
-  setText(el('startBtn'), cupRunning() ? 'Sıradaki yarış' : tournament ? 'Turnuvayı başlat' : 'Yarışı başlat');
+  setText(el('startBtn'), cupRunning() ? 'Sıradaki yarış' : ko ? 'Elemeyi başlat' : tournament ? 'Turnuvayı başlat' : 'Yarışı başlat');
   showMap(tournament ? null : room.map, locked || tournament);
-  setText(el('lobbyStatus'), cupRunning() ? `Turnuva sürüyor (yarış ${room.cup.race}/${room.cup.total}) — sıradaki yarışta sen de varsın.`
+  setText(el('lobbyStatus'), cupRunning() && room.cup.ko ? `Eleme sürüyor (yarış ${room.cup.race}/${room.cup.total}) — ${racingInKo() ? 'sıradaki yarışta sen de varsın.' : 'yarışlar başlayınca izlersin.'}`
+    : cupRunning() ? `Turnuva sürüyor (yarış ${room.cup.race}/${room.cup.total}) — sıradaki yarışta sen de varsın.`
     : room.state === 'racing' ? 'Yarış sürüyor — bir sonrakinde sen de varsın.'
     : host ? `${room.players.length}/8 oyuncu. Hazır olunca başlat.` : `${room.players.length}/8 oyuncu. Oda sahibi bekleniyor.`);
 
   // yeniden bağlanırken eski yarış ekranı bırakılır; yarış sürüyorsa sunucu hemen yeniden gönderir
-  const inRace = session.online && screen === 'game' && !reconnecting;
+  // elemede elenen (ya da izleyen) oyuncu yeni yarış başlayınca eski sonuç ekranında kalmaz
+  const sittingOut = room.state === 'racing' && room.players.find(p => p.id === room.youId)?.car === null && !(session.spectator && !session.ended);
+  const inRace = session.online && screen === 'game' && !reconnecting && !sittingOut;
   if (!inRace) {
     if (useMap(room.map)) useSession(createSoloSession(false)); // lobinin arkasında seçili harita görünür
     if (screen !== 'lobby') showScreen('lobby');
@@ -502,7 +514,7 @@ el('soloBtn').addEventListener('click', e => { e.currentTarget.blur(); startSolo
 el('startBtn').addEventListener('click', e => { e.currentTarget.blur(); audio.unlock(); socket.emit('start'); });
 el('formats').addEventListener('click', e => {
   const button = e.target.closest('button');
-  if (button) { button.blur(); socket.emit('setFormat', Number(button.dataset.format)); }
+  if (button) { button.blur(); const value = button.dataset.format; socket.emit('setFormat', value === 'ko' ? value : Number(value)); }
 });
 el('botsBox').addEventListener('change', e => socket.emit('setBots', e.target.checked));
 el('itemsBox').addEventListener('change', e => socket.emit('setItems', e.target.checked));
@@ -613,7 +625,8 @@ function podiumRows(list) {
 }
 function showChampion() {
   const podium = podiumRows(room.cup.table.slice(0, 3).map(s => ({
-    color: s.color, type: session.world.cars[s.car]?.kart.vehicle || 'car', name: s.name, detail: `${s.points} puan`, me: s.owner === room.youId,
+    color: s.color, type: s.vehicle, name: s.name, me: s.owner === room.youId,
+    detail: !room.cup.ko ? `${s.points} puan` : s.out ? `${s.out}. yarışta elendi` : 'son kalan',
   })));
   el('standTable').hidden = true;
   if (podium !== standingsHtml) { standingsHtml = podium; el('podium').innerHTML = podium; }
@@ -629,9 +642,9 @@ function updateStandingsTable() {
   if (championWait() === 0) { showChampion(); return; }
   const order = session.order();
   const time = c => c.race.phase === 'finished' ? fmtTime(c.race.total) : session.ended ? 'bitiremedi' : 'yarışıyor';
-  const podium = podiumRows(order.slice(0, 3).map(c => ({ color: c.color, type: c.kart.vehicle, name: c.name, detail: time(c), me: c === session.me })));
+  const podium = podiumRows(order.slice(0, 3).map(c => ({ color: c.color, type: c.kart.vehicle, name: c.name, detail: time(c), me: !session.spectator && c === session.me })));
   const rest = order.slice(3).map((c, i) =>
-    `<tr class="${c === session.me ? 'me' : ''}"><td>${i + 4}. <i style="background:${hex(c.color)}"></i>${esc(c.name)} <small>${VEHICLES[c.kart.vehicle].name}</small></td><td>${time(c)}</td></tr>`).join('');
+    `<tr class="${c === session.me && !session.spectator ? 'me' : ''}"><td>${i + 4}. <i style="background:${hex(c.color)}"></i>${esc(c.name)} <small>${VEHICLES[c.kart.vehicle].name}</small></td><td>${time(c)}</td></tr>`).join('');
   const html = podium + rest;
   if (html !== standingsHtml) { standingsHtml = html; el('podium').innerHTML = podium; el('standTable').innerHTML = rest; }
 }
@@ -646,22 +659,28 @@ function updateCupResults() {
   el('resTable').hidden = on;                      // turnuvada tur süreleri yerine puanlar
   if (!on) { el('recordNote').classList.remove('cup'); return; }
   const cup = room.cup, scored = cup.scored && room.state === 'results';
-  const rows = cup.table.map((s, i) =>
-    `<tr class="${s.owner === room.youId ? 'me' : ''}"><td>${i + 1}. <i style="background:${hex(s.color)}"></i>${esc(s.name)}${s.away ? '<small>bağlantı koptu</small>' : ''}</td>`
-    + `<td class="gain">${scored ? '+' + s.gained : ''}</td><td class="total">${s.points}</td></tr>`).join('');
-  const html = `<tr><th>Genel puan</th><th>${scored ? 'Bu yarış' : ''}</th><th>Toplam</th></tr>${rows}`;
+  const who = (s, i) => `<td>${i + 1}. <i style="background:${hex(s.color)}"></i>${esc(s.name)}${s.away ? '<small>bağlantı koptu</small>' : ''}</td>`;
+  const me = s => s.owner === room.youId ? 'me' : '';
+  const html = cup.ko
+    ? '<tr><th>Eleme</th><th>Durum</th></tr>' + cup.table.map((s, i) =>
+      `<tr class="${s.out ? (scored && s.out === cup.race ? 'fresh' : 'gone') : me(s)}">${who(s, i)}<td>${s.out ? (scored && s.out === cup.race ? 'ELENDİ' : `${s.out}. yarış`) : scored && cup.final ? 'ŞAMPİYON' : 'yarışta'}</td></tr>`).join('')
+    : `<tr><th>Genel puan</th><th>${scored ? 'Bu yarış' : ''}</th><th>Toplam</th></tr>` + cup.table.map((s, i) =>
+      `<tr class="${me(s)}">${who(s, i)}<td class="gain">${scored ? '+' + s.gained : ''}</td><td class="total">${s.points}</td></tr>`).join('');
+  const gone = cup.ko && scored ? cup.table.find(s => s.out === cup.race) : null;
   if (html !== cupHtml) { cupHtml = html; el('cupTable').innerHTML = html; }
   const mine = session.order().indexOf(session.me) + 1;
   const finished = session.me.race.phase === 'finished';
   const wait = championWait(), champion = cup.table[0];
   setText(el('resTitle'), wait === 0 ? (champion.owner === room.youId ? 'ŞAMPİYON SENSİN!' : `ŞAMPİYON: ${champion.name}`)
-    : `YARIŞ ${cup.race}/${cup.total} — ${finished ? `${mine}. oldun` : 'süre doldu'}`);
+    : gone?.owner === room.youId ? 'ELENDİN'
+      : session.spectator ? `ELEME ${cup.race}/${cup.total} — izledin`
+      : `${cup.ko ? 'ELEME' : 'YARIŞ'} ${cup.race}/${cup.total} — ${finished ? `${mine}. oldun` : cup.ko ? 'sürücü elendi' : 'süre doldu'}`);
   const note = el('recordNote');
   note.className = 'cup';
   const left = cupDeadline === null ? null : Math.max(0, Math.ceil((cupDeadline - performance.now()) / 1000));
-  setText(note, !scored ? 'Puanlar yarış herkes için bitince yazılır'
-    : cup.final ? (wait > 0 ? `Şampiyonluk kürsüsü ${Math.ceil(wait / 1000)} sn sonra` : `${cup.total} yarışlık turnuva tamamlandı`)
-      : `Sıradaki: ${MAPS[cup.nextMap].name}${left === null ? '' : ` · ${left} sn sonra başlıyor`}`);
+  setText(note, !scored ? (cup.ko ? 'Elenen, yarış bitince belli olur' : 'Puanlar yarış herkes için bitince yazılır')
+    : cup.final ? (wait > 0 ? `Şampiyonluk kürsüsü ${Math.ceil(wait / 1000)} sn sonra` : `${cup.total} yarışlık ${seriesName().toLocaleLowerCase('tr')} tamamlandı`)
+      : `${gone ? `Elenen: ${gone.name} · ` : ''}Sıradaki: ${MAPS[cup.nextMap].name}${left === null ? '' : ` · ${left} sn sonra başlıyor`}`);
 }
 
 function updateResultButtons() {
@@ -673,9 +692,9 @@ function updateResultButtons() {
   again.disabled = !(host && over);
   setText(again, !over ? 'Diğerleri bekleniyor…'
     : !host ? (cup && !cup.final ? 'Sıradaki yarış bekleniyor…' : 'Oda sahibi bekleniyor…')
-      : !cup ? 'Tekrar' : cup.final ? 'Yeni turnuva' : 'Sonraki yarış');
+      : !cup ? 'Tekrar' : cup.final ? (cup.ko ? 'Yeni eleme' : 'Yeni turnuva') : 'Sonraki yarış');
   back.hidden = !(host && over);
-  setText(back, pending?.action === 'cancelCup' ? 'Emin misin? Turnuva silinir' : cupRunning() ? 'Turnuvayı iptal et' : 'Lobiye dön');
+  setText(back, pending?.action === 'cancelCup' ? `Emin misin? ${seriesName()} silinir` : cupRunning() ? (cup.ko ? 'Elemeyi iptal et' : 'Turnuvayı iptal et') : 'Lobiye dön');
 }
 
 function showResults() {
@@ -742,7 +761,7 @@ function handleEvents(events) {
       if (ev.type === 'itemUse' && ev.item === 'lightning' && ev.car !== session.me.id) { flashText = 'yıldırım geliyor!'; flashTimer = 1.2; }
     }
     audio.onEvent(ev, mine);
-    if (!mine) continue;
+    if (!mine || session.spectator) continue;      // izlerken sürücüye özel yazılar ve rekorlar işlemez
     if (ev.type === 'itemHit') {
       const name = ITEMS[ev.item].name;
       if (ev.car === session.me.id) { flashText = `vuruldun<small>${name}</small>`; flashTimer = 1.4; view.shake(['glitch', 'reverse', 'trampoline'].includes(ev.item) ? 0.2 : 0.5); }
@@ -848,7 +867,7 @@ function updateHud(dt) {
     if (gustTimer <= 0) { audio.gust(storm.near * storm.strength); gustTimer = 0.28; }
   }
   // peşindeki güdümlü füze: yazı ve yaklaştıkça sıklaşan uyarı sesi
-  const incoming = screen === 'game' && session.world.items?.hazards.find(h => h.type === 'missile' && h.target === session.me.id);
+  const incoming = screen === 'game' && !session.spectator && session.world.items?.hazards.find(h => h.type === 'missile' && h.target === session.me.id);
   if (incoming) {
     missileBeep -= dt;
     if (missileBeep <= 0) { audio.warn(); missileBeep = clamp(Math.hypot(incoming.x - kart.x, incoming.z - kart.z) / 260, 0.09, 0.7); }
@@ -856,6 +875,7 @@ function updateHud(dt) {
   let html = '';
   if (pending) { updateHostButtons(); if (!resultsEl.hidden) updateResultButtons(); }   // onay süresi dolunca yazılar eski haline döner
   if (screen !== 'game') html = '';
+  else if (session.spectator && !pending) html = `<span style="color:#fff">İZLİYORSUN: ${esc(session.me.name)}</span><small>← → ile başka araca geç</small>`;
   else if (pending && askText(pending.action)) html = `<span style="color:var(--yellow)">${askText(pending.action)}</span>`;
   else if (incoming) html = '<span style="color:#ff3b6b">FÜZE GELİYOR!</span>';
   else if (kart.reverseTimer > 0) html = `<span style="color:#ff6ad5">KONTROLLER TERS!</span><small>${Math.ceil(kart.reverseTimer)}</small>`;
@@ -872,7 +892,7 @@ function updateHud(dt) {
     else if (kart.driftTime >= F.miniMinTime) html = '<span style="color:var(--blue)">DRIFT</span><small>bırak → minik turbo</small>';
     else html = 'DRIFT';
   }
-  glitch.update(screen === 'game' ? kart.glitchTimer : 0, dt);
+  glitch.update(screen === 'game' && !session.spectator ? kart.glitchTimer : 0, dt);
   if (statusEl.dataset.html !== html) { statusEl.dataset.html = html; statusEl.innerHTML = html; }
 
   // rüzgar koridoru dolumu
@@ -883,7 +903,7 @@ function updateHud(dt) {
 
   // eşya yuvası
   const slot = el('itemSlot');
-  slot.hidden = !session.world.items;
+  slot.hidden = !session.world.items || !!session.spectator;
   const active = kart.hammerTimer > 0 ? 'hammer' : kart.item;
   setText(el('itemName'), active ? ITEMS[active].name : 'Eşya yok');
   setText(el('itemHint'), kart.hammerTimer > 0 ? 'rakibe yaklaş' : kart.item ? 'E ile kullan' : 'kutu topla');

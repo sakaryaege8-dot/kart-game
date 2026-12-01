@@ -70,12 +70,16 @@ export function createRoomManager({ finishGrace = 60, allHumansGrace = 60, maxRa
   // yeni yarış isteği: turnuva yoksa kurulur, bir yarışı bittiyse sıradakine geçilir
   function beginRace(room) {
     if (room.cup?.final) room.cup = null;
-    if (!room.cup && room.format > 1) room.cup = createCup(room.format, room.players, room.bots, 1 + Math.floor(Math.random() * 100000));
+    if (!room.cup && room.format !== 1) room.cup = createCup(room.format, room.players, room.bots, 1 + Math.floor(Math.random() * 100000));
     else if (room.cup?.scored) { room.cup.index++; room.cup.scored = false; }
     startRace(room);
   }
 
   // sıradaki (ya da baştan alınan) yarışı çalıştırır
+  // elemede arabası olmayanlar (elenen ya da sonradan katılan) yarışı izler
+  const watching = (room, p) => !!room.cup?.ko && !!room.race && p.carId === null && !p.away;
+  const sendWatch = (room, p) => p.send('raceStart', { ...raceStartData(room, p), spectate: true });
+
   function startRace(room) {
     stopLoop(room);
     stopBreak(room);
@@ -95,7 +99,10 @@ export function createRoomManager({ finishGrace = 60, allHumansGrace = 60, maxRa
       if (p.away && p.carId !== null) botTakeover(world, world.cars[p.carId]);   // dönerse arabasını geri alır
     }
     broadcastRoom(room);
-    for (const p of room.players) if (p.carId !== null) p.send('raceStart', raceStartData(room, p));
+    for (const p of room.players) {
+      if (p.carId !== null) p.send('raceStart', raceStartData(room, p));
+      else if (watching(room, p)) sendWatch(room, p);
+    }
     room.race.timer = setInterval(() => pump(room), 4);
   }
 
@@ -134,6 +141,8 @@ export function createRoomManager({ finishGrace = 60, allHumansGrace = 60, maxRa
     if (race.firstFinish === null && humans.some(finished)) race.firstFinish = tick;
     if (race.allHumansFinish === null && humans.length && humans.every(finished)) race.allHumansFinish = tick;
     if (race.allFinish === null && world.cars.every(finished)) race.allFinish = tick;
+    // elemede sondan bir önceki bitirince elenen bellidir: sonuncu beklenmez
+    if (room.cup?.ko && race.allFinish === null && world.cars.filter(finished).length >= world.cars.length - 1) race.allFinish = tick;
     const over = (race.allFinish !== null && tick - race.allFinish >= 60)
       || (race.allHumansFinish !== null && tick - race.allHumansFinish >= allHumansGrace * 60)
       || (race.firstFinish !== null && tick - race.firstFinish >= finishGrace * 60)
@@ -152,7 +161,7 @@ export function createRoomManager({ finishGrace = 60, allHumansGrace = 60, maxRa
   function sendSnapshot(room) {
     const race = room.race, data = snapshotData(race);
     for (const p of room.players) {
-      if (p.carId === null) continue;
+      if (p.carId === null && !watching(room, p)) continue;
       // m: oyuncunun girdileri sunucunun kaç tick önünde (istemci saatini buna göre ayarlar)
       p.send('snap', { ...data, m: p.maxInputTick ? p.maxInputTick - race.tick : null, ev: race.events });
     }
@@ -181,7 +190,7 @@ export function createRoomManager({ finishGrace = 60, allHumansGrace = 60, maxRa
       scoreCup(room.cup, standings(room.race.world, room.race.track));
       if (!room.cup.final) scheduleNext(room, cupBreak);
     }
-    for (const p of room.players) if (p.carId !== null) p.send('raceEnd', { raceId: room.race.id });
+    for (const p of room.players) if (p.carId !== null || watching(room, p)) p.send('raceEnd', { raceId: room.race.id });
     broadcastRoom(room);
   }
 
@@ -221,7 +230,8 @@ export function createRoomManager({ finishGrace = 60, allHumansGrace = 60, maxRa
     fixHost(room);
     if (room.state === 'racing' && player.carId !== null) {
       const car = room.race.world.cars[player.carId];
-      if (room.players.every(p => p.carId === null)) { toLobby(room); return; } // yarışta kimse kalmadı
+      // yarışta kimse kalmadı (elemede herkes elenmiş olabilir; izleyenler için yarış sürer)
+      if (!room.cup?.ko && room.players.every(p => p.carId === null)) { toLobby(room); return; }
       if (!car.bot) botTakeover(room.race.world, car);
     }
     broadcastRoom(room);
@@ -256,7 +266,10 @@ export function createRoomManager({ finishGrace = 60, allHumansGrace = 60, maxRa
     }
     fixHost(room);
     broadcastRoom(room);
-    if (!racing) return;
+    if (!racing) {
+      if (room.state === 'racing' && watching(room, player)) sendWatch(room, player);
+      return;
+    }
     player.send('raceStart', { ...raceStartData(room, player), resume: true });
     player.send('snap', { ...snapshotData(room.race), m: null, ev: [] });
     if (room.state === 'results') player.send('raceEnd', { raceId: room.race.id });
@@ -276,6 +289,7 @@ export function createRoomManager({ finishGrace = 60, allHumansGrace = 60, maxRa
       bind(target, addPlayer(target, send, cleanName(data?.name), cleanVehicle(data?.vehicle)));
       reply(ack, { ok: true, code: room.code, token: player.token });
       broadcastRoom(room);
+      if (room.state === 'racing' && watching(room, player)) sendWatch(room, player);
     };
 
     socket.on('create', (data, ack) => {
@@ -314,6 +328,7 @@ export function createRoomManager({ finishGrace = 60, allHumansGrace = 60, maxRa
     socket.on('start', () => {
       if (!isHost() || room.state === 'racing') return;
       if (activeRaces() >= maxRaces) { send('notice', 'Sunucuda şu an çok fazla yarış var. Biraz sonra tekrar dene.'); return; }
+      if (room.format === 'ko' && !room.bots && room.players.length < 2 && !(room.cup && !room.cup.final)) { send('notice', 'Eleme için en az 2 yarışçı gerekir: bir arkadaşını çağır ya da botları aç.'); return; }
       beginRace(room);
     });
     // oda sahibi süren yarışı herkes için baştan başlatır
