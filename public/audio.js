@@ -127,6 +127,22 @@ export function createAudio() {
     bell(near) { if (ctx) { tone(988, 0.22, { type: 'triangle', vol: 0.16 * near }); tone(1976, 0.12, { vol: 0.07 * near }); } },
     horn(near) { if (ctx) for (const delay of [0, 0.55]) for (const f of [233, 294, 370]) tone(f, 0.45, { type: 'sawtooth', vol: 0.07 * near, delay }); },
     go() { tone(880, 0.5, { vol: 0.25 }); },
+    /* ---------- Bomba Parkı ---------- */
+    tick(urgent) { if (ctx) tone(urgent ? 1650 : 1250, 0.05, { type: 'square', vol: urgent ? 0.13 : 0.08, to: urgent ? 1500 : 1100 }); },
+    boom(mine) {
+      if (!ctx) return;
+      burst(1.1, 1800, { vol: mine ? 0.8 : 0.4, to: 50 });
+      tone(80, 0.9, { type: 'sine', vol: mine ? 0.5 : 0.25, to: 24 });
+      tone(220, 0.5, { type: 'sawtooth', vol: mine ? 0.16 : 0.07, to: 40 });
+    },
+    pass(gotIt) {
+      if (!ctx) return;
+      if (gotIt) [880, 660, 440].forEach((f, i) => tone(f, 0.1, { type: 'square', vol: 0.14, delay: i * 0.07 }));
+      else [520, 780, 1040].forEach((f, i) => tone(f, 0.09, { type: 'triangle', vol: 0.16, delay: i * 0.06 }));
+    },
+    warp() { if (ctx) { tone(240, 0.45, { type: 'triangle', vol: 0.2, to: 1300 }); burst(0.4, 1800, { vol: 0.12, to: 5000, type: 'bandpass', q: 2 }); } },
+    boing(v) { if (ctx) { tone(160, 0.25, { type: 'sine', vol: 0.28 * v, to: 520 }); tone(320, 0.18, { type: 'triangle', vol: 0.1 * v, to: 900, delay: 0.04 }); } },
+    hop() { if (ctx) tone(200, 0.3, { type: 'square', vol: 0.1, to: 620 }); },
     /* ---------- İz Arenası ---------- */
     // arkadaki nabız: beat sırayla artar; tension 0 (kalabalık) … 1 (son iki)
     pulse(beat, tension) {

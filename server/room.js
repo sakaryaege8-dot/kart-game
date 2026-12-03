@@ -4,6 +4,7 @@ import {
   createMapTrack, cleanMap, defaultTuning, cleanVehicle, createWorld, makeRoster, createBot, stepWorld, standings, decodeInput, NEUTRAL_INPUT,
 } from '../shared/sim.js';
 import { createArenaFromRoster, arenaTakeover, stepArena, matchTable } from '../shared/arena.js';
+import { createBombFromRoster, bombTakeover, stepBomb } from '../shared/bomb.js';
 import { cleanFormat, createCup, cupRoster, scoreCup, cupView } from './cup.js';
 
 const STEP = 1 / 60;
@@ -57,6 +58,7 @@ export function createRoomManager({ finishGrace = 60, allHumansGrace = 60, maxRa
   /* ---------- yarış ---------- */
   // sürücüsü olmayan arabayı bot devralır
   function botTakeover(world, car) {
+    if (world.bomb) { bombTakeover(world, car); return; }
     if (world.arena) { arenaTakeover(world, car); return; }
     car.human = false;
     car.bot = createBot(car.id, world.seed, world.cars.length);
@@ -67,7 +69,7 @@ export function createRoomManager({ finishGrace = 60, allHumansGrace = 60, maxRa
     player.inputs = new Map(); player.bits = 0; player.maxInputTick = 0; player.lastInputAt = tick;
   }
 
-  const raceStartData = (room, player) => ({ raceId: room.race.id, roster: room.race.roster, carId: player.carId, tick: room.race.tick, items: room.items, map: room.race.world.map, arena: !!room.race.world.arena });
+  const raceStartData = (room, player) => ({ raceId: room.race.id, roster: room.race.roster, carId: player.carId, tick: room.race.tick, items: room.items, map: room.race.world.map, arena: !!room.race.world.arena, bomb: !!room.race.world.bomb });
 
   // yeni yarış isteği: turnuva yoksa kurulur, bir yarışı bittiyse sıradakine geçilir
   function beginRace(room) {
@@ -93,11 +95,11 @@ export function createRoomManager({ finishGrace = 60, allHumansGrace = 60, maxRa
     stopLoop(room);
     stopBreak(room);
     const seed = 1 + Math.floor(Math.random() * 100000);
-    const cup = room.cup, map = cup?.arena ? 'arena' : cup ? cup.maps[cup.index] : room.map;
+    const cup = room.cup, map = cup?.bomb ? 'bomb' : cup?.arena ? 'arena' : cup ? cup.maps[cup.index] : room.map;
     // turnuvada herkes aynı araba numarasını (rengi ve puanı) korur
     const { roster, carIds } = cup ? cupRoster(cup, room.players)
       : { roster: makeRoster(room.players.map(p => ({ name: p.name, vehicle: p.vehicle })), room.bots ? MAX_PLAYERS : 0, seed), carIds: new Map(room.players.map((p, i) => [p.id, i])) };
-    const world = cup?.arena ? createArenaFromRoster(roster, seed) : createWorld(trackFor(map), roster, seed, { items: room.items });
+    const world = cup?.bomb ? createBombFromRoster(roster, seed) : cup?.arena ? createArenaFromRoster(roster, seed) : createWorld(trackFor(map), roster, seed, { items: room.items });
     const track = world.arena ? world.track : trackFor(map);
     room.state = 'racing';
     world.map = map;          // lobide harita sonradan değişse de yarışınki bilinir
@@ -162,10 +164,10 @@ export function createRoomManager({ finishGrace = 60, allHumansGrace = 60, maxRa
     if (over) endRace(room);
   }
 
-  // arena turu: kazanan belli olduktan bir saniye sonra biter
+  // arena (ve Bomba Parkı) turu: kazanan belli olduktan bir saniye sonra biter
   function tickArena(room, inputs, tick) {
     const race = room.race, world = race.world;
-    const events = stepArena(world, inputs, STEP, cfg);
+    const events = (world.bomb ? stepBomb : stepArena)(world, inputs, STEP, cfg);
     if (events.some(e => e.type === 'power' && e.power === 'wipe')) race.wiped = true;
     race.events.push(...events);
     if (world.over) race.overTick ??= tick;
@@ -175,7 +177,17 @@ export function createRoomManager({ finishGrace = 60, allHumansGrace = 60, maxRa
   }
 
   // arenada izlerin yalnızca son paketten bu yana eklenen noktaları gider (full: tamamı)
+  // Bomba Parkı: izsiz; bombalar, tünel ve havadaki araçlar gider
+  function bombData(race) {
+    const world = race.world;
+    return {
+      r: race.id, t: race.tick, time: world.time, over: world.over, winner: world.winner, full: true,
+      cars: world.cars.map(c => ({ k: c.kart, b: c.bot ? 1 : 0, i: c.bits, o: c.out, x: [c.air, c.tunnel, c.tunnelTo, c.tunnelWait] })),
+      bo: { bombs: world.bombs, blasts: world.blasts, next: world.nextBomb, given: world.given },
+    };
+  }
   function arenaData(race, full) {
+    if (race.world.bomb) return bombData(race);
     full ||= race.wiped;                      // iz silindiyse istemcinin kopyası baştan yazılır
     const world = race.world, round = v => Math.round(v * 100) / 100;
     return {
@@ -368,7 +380,7 @@ export function createRoomManager({ finishGrace = 60, allHumansGrace = 60, maxRa
     socket.on('start', () => {
       if (!isHost() || room.state === 'racing') return;
       if (activeRaces() >= maxRaces) { send('notice', 'Sunucuda şu an çok fazla yarış var. Biraz sonra tekrar dene.'); return; }
-      if ((room.format === 'ko' || room.format === 'arena') && !room.bots && room.players.length < 2 && !(room.cup && !room.cup.final)) { send('notice', `${room.format === 'ko' ? 'Eleme' : 'İz Arenası'} için en az 2 yarışçı gerekir: bir arkadaşını çağır ya da botları aç.`); return; }
+      if (['ko', 'arena', 'bomb'].includes(room.format) && !room.bots && room.players.length < 2 && !(room.cup && !room.cup.final)) { send('notice', `${{ ko: 'Eleme', arena: 'İz Arenası', bomb: 'Bomba Parkı' }[room.format]} için en az 2 yarışçı gerekir: bir arkadaşını çağır ya da botları aç.`); return; }
       beginRace(room);
     });
     // oda sahibi süren yarışı herkes için baştan başlatır

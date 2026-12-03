@@ -12,6 +12,8 @@
     "test:room": "node test/room.test.js",
     "test:cup": "node test/cup.test.js",
     "test:arena": "node test/arena.test.js",
+    "test:bomb": "node test/bomb.test.js",
+    "test:bomb-online": "node test/bomb-online.test.js",
     "test:arena-online": "node test/arena-online.test.js",
     "test:items": "node test/items.test.js",
     "test:mech": "node test/mechanics.test.js",

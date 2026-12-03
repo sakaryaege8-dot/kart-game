@@ -1,5 +1,9 @@
 // Harita temalarının renkleri. Yalnızca görünüm.
 export const THEMES = {
+  bomb: {                                                  // Bomba Parkı: akşamüstü lunapark (ışıklar parlasın diye loş)
+    sky: { top: 0x24184f, mid: 0xa8457f, low: 0xffa36b, cloud: 0xd884a4 },
+    ground: ['#3f8746', '#3a7f42'], bounce: 0x5a3f80, sun: 0xffb48a, ambient: 0xb4a4e6,
+  },
   arena: {                                                 // İz Arenası: boşlukta duran platform
     sky: { top: 0x03040f, mid: 0x090c2a, low: 0x171040, cloud: null },
     ground: ['#171b3b', '#151833'], bounce: 0x6a4ab0, sun: 0xe4e9ff, ambient: 0xcdd6ff,

@@ -1,15 +1,18 @@
-// İz Arenası online oturumu. Bütün araçlar kendi araban kadar "ileride" tahmin edilir (diğerleri son
+// İz Arenası ve Bomba Parkı online oturumu (start.bomb). Bütün araçlar kendi araban kadar "ileride" tahmin edilir (diğerleri son
 // tuşlarıyla yürütülür): izler ekranda sunucunun hüküm verdiği yerde görünsün. Kimin elendiğine yalnızca sunucu karar verir.
 // DOM kullanmaz; testlerde Node'da da çalışır.
 import { defaultTuning, encodeInput, decodeInput, angDiff, clamp, goTime, NEUTRAL_INPUT } from '../shared/sim.js';
 import { createArenaFromRoster, moveArena, trailLife, pointLife } from '../shared/arena.js';
+import { createBombFromRoster, moveBomb } from '../shared/bomb.js';
 
 const STEP = 1 / 60;
 const TARGET_MARGIN = 5;      // girdilerimiz sunucunun bu kadar tick önünde varsın
 const WATCH_LEAD = 4;         // izleyen, son paketin bu kadar ilerisini gösterir
 const SNAP_DISTANCE = 6;      // bundan büyük düzeltme yumuşatılmaz
 const WATCH_DELAY = 1.4;      // elenince kamera bu kadar sonra sağ kalan bir araca geçer
-export const RESULT_DELAY = 2.2;  // tur bitince kazanan yazısı bu kadar görünür, sonra puan tablosu açılır
+export const RESULT_DELAY = 2.2;
+// hükmü sunucunun verdiği olaylar: yalnızca paketten gelir, tahminden gelmez
+const SERVER_EVENTS = ['out', 'arenaOver', 'box', 'power', 'shield', 'boom', 'pass', 'bombNew', 'blasted', 'tunnelIn', 'tunnelOut', 'boing'];  // tur bitince kazanan yazısı bu kadar görünür, sonra puan tablosu açılır
 
 // elenen (ya da arabası olmayan) oyuncunun izlediği araç. mine: kendi araban ya da null
 export function createWatcher(world, mine, onSwitch) {
@@ -35,7 +38,9 @@ export function createWatcher(world, mine, onSwitch) {
 
 export function createOnlineArenaSession({ start, rtt, send, onCorrection, onSwitch }) {
   const cfg = defaultTuning();
-  const world = createArenaFromRoster(start.roster, 1);
+  const bomb = !!start.bomb;
+  const world = (bomb ? createBombFromRoster : createArenaFromRoster)(start.roster, 1);
+  const move = bomb ? moveBomb : moveArena;
   const mine = start.spectate || start.carId === null ? null : world.cars[start.carId];
   const names = new Map(start.roster.filter(r => r.human).map(r => [r.id, r.name]));
   for (const car of world.cars) Object.assign(car, { held: 0, offset: { x: 0, z: 0, heading: 0 }, confirmed: [] });
@@ -49,7 +54,7 @@ export function createOnlineArenaSession({ start, rtt, send, onCorrection, onSwi
   // bir adım ilerlet: kendi araban girdinle, diğerleri son bilinen tuşlarıyla
   function advance(t, events) {
     const inputOf = car => car === mine ? decodeInput(history.get(t) ?? bits) : car.held ? decodeInput(car.held) : NEUTRAL_INPUT;
-    moveArena(world, inputOf, STEP, cfg, events);
+    move(world, inputOf, STEP, cfg, events);
   }
 
   function predict(input, events) {
@@ -57,15 +62,12 @@ export function createOnlineArenaSession({ start, rtt, send, onCorrection, onSwi
     if (mine) { history.set(tick, input); send([start.raceId, tick, input]); }
     const found = [];
     advance(tick, found);
-    // yalnızca kendi arabanın sürüş olayları tahminden gelir
-    for (const e of found) if (mine && e.car === mine.id && e.type !== 'bump') events.push(e);
+    // yalnızca kendi arabanın sürüş olayları tahminden gelir (hükmü sunucunun olanlar paketle gelir)
+    for (const e of found) if (mine && e.car === mine.id && e.type !== 'bump' && !SERVER_EVENTS.includes(e.type)) events.push(e);
   }
 
-  // sunucu durumuna dön, aradaki tickleri yeniden oynat, farkı yumuşat
-  function reconcile(snap) {
-    const old = world.cars.map(c => ({ x: c.kart.x, z: c.kart.z, heading: c.kart.heading, moveDir: c.kart.moveDir }));
-    const first = !latest;
-    latest = snap;
+  // İz Arenası: araçlar, güçler ve izler
+  function applyTrails(snap) {
     const life = trailLife(snap.time);
     Object.assign(world, { time: snap.time, over: snap.over, winner: snap.winner, boxes: snap.bx });
     world.cars.forEach((car, i) => {
@@ -81,6 +83,22 @@ export function createOnlineArenaSession({ start, rtt, send, onCorrection, onSwi
       if (expired) car.confirmed.splice(0, expired);
       car.trail = car.confirmed.slice();
     });
+  }
+  // Bomba Parkı: araçlar, bombalar ve tünel durumu sunucudan aynen alınır (iz yok)
+  function applyBomb(snap) {
+    Object.assign(world, { time: snap.time, over: snap.over, winner: snap.winner, bombs: snap.bo.bombs, blasts: snap.bo.blasts, nextBomb: snap.bo.next, given: snap.bo.given });
+    world.cars.forEach((car, i) => {
+      const data = snap.cars[i], [air, tunnel, tunnelTo, tunnelWait] = data.x;
+      Object.assign(car.kart, data.k);
+      Object.assign(car, { held: data.i, out: data.o, air, tunnel, tunnelTo, tunnelWait });
+    });
+  }
+  // sunucu durumuna dön, aradaki tickleri yeniden oynat, farkı yumuşat
+  function reconcile(snap) {
+    const old = world.cars.map(c => ({ x: c.kart.x, z: c.kart.z, heading: c.kart.heading, moveDir: c.kart.moveDir }));
+    const first = !latest;
+    latest = snap;
+    if (bomb) applyBomb(snap); else applyTrails(snap);
     if (tick < snap.t) tick = snap.t;
     else for (let t = snap.t + 1; t <= tick; t++) advance(t, []);
     stats.snaps++;
@@ -127,7 +145,7 @@ export function createOnlineArenaSession({ start, rtt, send, onCorrection, onSwi
       reconcile(snap);
       for (const e of snap.ev) {
         const ours = mine && (e.car === mine.id || e.other === mine.id);
-        if (['out', 'arenaOver', 'box', 'power', 'shield'].includes(e.type) || (e.type === 'bump' && ours)) pendingEvents.push(e);
+        if (SERVER_EVENTS.includes(e.type) || (e.type === 'bump' && ours)) pendingEvents.push(e);
       }
     },
 
