@@ -161,6 +161,7 @@ function startArena(kind = 'trail') {
 let session = null;
 function useSession(next) {
   session = next;
+  audio.setFuse(0);                                  // önceki turdan kalan fitil cızırtısı susar
   view.setCars(session.world.cars, session.me.id);
   const type = session.me.kart.vehicle;
   record = next.arena ? null : loadRecord(type);
@@ -1128,9 +1129,10 @@ function updateArenaHud() {
 function handleBombEvent(ev) {
   const { world } = session, me = session.me, mine = ev.car === me.id;
   const near = ev.x !== undefined && Math.hypot(ev.x - me.kart.x, ev.z - me.kart.z);
+  const close = range => ev.x === undefined ? 0 : clamp(1 - near / range, 0, 1);     // yakınlık: 1 dibinde, 0 uzakta
   if (ev.type === 'out') {
     view.outBurst(ev.car, world.cars[ev.car].color);
-    audio.boom(mine || near < 25);
+    audio.boom(mine ? 1 : 0.15 + 0.7 * close(70));
     if (mine) view.shake(1); else if (near < 25) view.shake(0.45);
     return true;
   }
@@ -1139,14 +1141,16 @@ function handleBombEvent(ev) {
     view.powerBurst(ev.x, ev.z, '#ff2f55', 0.3);
     if (session.spectator) return true;
     if (mine) {
-      audio.pass(true); view.shake(0.3);
+      if (ev.type === 'pass') audio.pass(true); else audio.bombDrop();
+      view.shake(0.3);
       flashText = ev.type === 'pass' ? `${esc(world.cars[ev.from].name)} bombayı verdi!` : 'bomba sana düştü!'; flashTimer = 1.4;
     } else if (ev.from === me.id) { audio.pass(false); flashText = 'bombayı verdin! kaç'; flashTimer = 1.4; }
     return true;
   }
   if (ev.type === 'tunnelIn' || ev.type === 'tunnelOut') {
     view.powerBurst(ev.x, ev.z, ev.type === 'tunnelIn' ? '#b57bff' : '#ff8a1f', 0.25);
-    if (mine && ev.type === 'tunnelIn') { audio.warp(); flashText = 'korku tüneli!'; flashTimer = 1.2; }
+    if (mine && ev.type === 'tunnelIn') { audio.tunnelIn(); flashText = 'korku tüneli!'; flashTimer = 1.2; }
+    if (mine && ev.type === 'tunnelOut') audio.tunnelOut();
     return true;
   }
   if (ev.type === 'boing') { if (mine || near < 20) audio.boing(mine ? 1 : 0.35); if (mine && ev.strength > 10) view.shake(0.2); return true; }
@@ -1155,7 +1159,7 @@ function handleBombEvent(ev) {
   if (ev.type === 'wallHit') { if (mine && ev.strength > 12) view.shake(0.15); return true; }
   return ev.type === 'land';
 }
-let tickTimer = 0;
+let tickTimer = 0, tickStep = 0, heartTimer = 0;
 function updateBombFeel(dt) {
   const { world, mine } = session;
   const left = world.cars.filter(c => !c.out).length;
@@ -1163,15 +1167,26 @@ function updateBombFeel(dt) {
   if (live) {
     const tension = clamp(1 - (left - 2) / Math.max(1, world.cars.length - 2), 0, 1);
     beatTimer -= dt;
-    if (beatTimer <= 0) { audio.pulse(beat++, tension); beatTimer = 0.34 - tension * 0.12; }
+    // lunapark müziği: araç azaldıkça biraz hızlanır
+    if (beatTimer <= 0) { audio.carnival(beat++, tension); beatTimer = 0.2 - tension * 0.04; }
   } else { beatTimer = 0; beat = 0; }
-  // bomba sendeyse tik tak: süre azaldıkça sıklaşır
+  // bomba sendeyse tik tak ve fitil cızırtısı: süre azaldıkça sıklaşır, yükselir
   const bomb = live && mine && !session.spectator ? bombOf(world, mine) : null;
+  const rest = bomb ? Math.max(0, bomb.explodeAt - world.time) : 0;
+  audio.setFuse(bomb ? clamp(1 - rest / 15, 0.1, 1) : 0);
   if (bomb) {
-    const rest = bomb.explodeAt - world.time;
     tickTimer -= dt;
-    if (tickTimer <= 0) { audio.tick(rest < 3); tickTimer = rest < 3 ? 0.14 : rest < 6 ? 0.28 : 0.5; }
-  } else tickTimer = 0;
+    if (tickTimer <= 0) { audio.tick(rest, tickStep++); tickTimer = rest < 1 ? 0.08 : rest < 3 ? 0.14 : rest < 6 ? 0.25 : 0.45; }
+  } else { tickTimer = 0; tickStep = 0; }
+  // bombalı biri yaklaşınca kalp atışı: yaklaştıkça hızlanır
+  let threat = Infinity;
+  if (live && mine && !mine.out && !bomb && !session.spectator) for (const b of world.bombs) {
+    const h = world.cars[b.holder];
+    if (h.tunnel > 0) continue;
+    threat = Math.min(threat, Math.hypot(h.kart.x - mine.kart.x, h.kart.z - mine.kart.z));
+  }
+  heartTimer -= dt;
+  if (threat < 24 && heartTimer <= 0) { const near = 1 - threat / 24; audio.heartbeat(0.4 + 0.6 * near); heartTimer = 0.8 - near * 0.45; }
   if (live && left === 2 && world.cars.length > 2 && !session.duelShown?.has(world.cars)) {
     session.duelShown = new Set([world.cars]);
     session.duelTimer = 1.8; audio.lastTwo();

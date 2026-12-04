@@ -15,17 +15,32 @@ export function createAudio() {
   } catch (e) { /* varsayılanlar */ }
   const save = () => { try { localStorage.setItem(AUDIO_KEY, JSON.stringify(prefs)); } catch (e) { /* yoksay */ } };
 
-  let ctx = null, master, noiseBuf, engines, screech, jet;
+  let ctx = null, master, noiseBuf, engines, screech, jet, fuse, lastGas = false;
 
+  // motor sesi: hafif aralı iki testere dişi (koro) + yarım frekansta alt ses, yumuşak doyurmadan (sıcaklık)
+  // ve gazla açılan rezonanslı süzgeçten geçer; yanında devirle yükselen emme hışırtısı. Eski ses kare dalgayla cızırtılıydı.
   function engineVoice() {
-    const a = ctx.createOscillator(), b = ctx.createOscillator();
+    const a = ctx.createOscillator(), b = ctx.createOscillator(), sub = ctx.createOscillator();
+    const mixA = ctx.createGain(), mixSub = ctx.createGain(), shaper = ctx.createWaveShaper();
     const filter = ctx.createBiquadFilter(), gain = ctx.createGain();
-    a.type = 'sawtooth'; b.type = 'square';
-    filter.type = 'lowpass'; filter.frequency.value = 500;
+    a.type = b.type = 'sawtooth'; sub.type = 'sine';
+    mixA.gain.value = 0.5; mixSub.gain.value = 0.9;
+    const curve = new Float32Array(1024);
+    for (let i = 0; i < curve.length; i++) { const x = i / 511.5 - 1; curve[i] = Math.tanh(x * 2.2) / Math.tanh(2.2); }
+    shaper.curve = curve;
+    filter.type = 'lowpass'; filter.frequency.value = 400; filter.Q.value = 3;
     gain.gain.value = 0;
-    a.connect(filter); b.connect(filter); filter.connect(gain); gain.connect(master);
-    a.start(); b.start();
-    return { a, b, filter, gain };
+    a.connect(mixA); b.connect(mixA); sub.connect(mixSub);
+    mixA.connect(shaper); mixSub.connect(shaper); shaper.connect(filter); filter.connect(gain); gain.connect(master);
+    a.start(); b.start(); sub.start();
+    // emme / egzoz hışırtısı
+    const hiss = ctx.createBufferSource(), hissFilter = ctx.createBiquadFilter(), hissGain = ctx.createGain();
+    hiss.buffer = noiseBuf; hiss.loop = true;
+    hissFilter.type = 'bandpass'; hissFilter.Q.value = 2.5; hissFilter.frequency.value = 300;
+    hissGain.gain.value = 0;
+    hiss.connect(hissFilter); hissFilter.connect(hissGain); hissGain.connect(master);
+    hiss.start();
+    return { a, b, sub, filter, gain, hissFilter, hissGain, rpm: 0 };
   }
   function noiseLoop(type, freq, q) {
     const src = ctx.createBufferSource(), filter = ctx.createBiquadFilter(), gain = ctx.createGain();
@@ -52,9 +67,9 @@ export function createAudio() {
     osc.connect(g); g.connect(master);
     osc.start(t); osc.stop(t + dur + 0.02);
   }
-  function burst(dur, freq, { vol = 0.4, to = freq, type = 'lowpass', q = 0.7 } = {}) {
+  function burst(dur, freq, { vol = 0.4, to = freq, type = 'lowpass', q = 0.7, delay = 0 } = {}) {
     if (!ctx) return;
-    const t = ctx.currentTime, src = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g = ctx.createGain();
+    const t = ctx.currentTime + delay, src = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g = ctx.createGain();
     src.buffer = noiseBuf; src.loop = true;
     f.type = type; f.Q.value = q;
     f.frequency.setValueAtTime(freq, t);
@@ -64,6 +79,33 @@ export function createAudio() {
     src.connect(f); f.connect(g); g.connect(master);
     src.start(t); src.stop(t + dur + 0.02);
   }
+
+  // titreşimli (vibratolu) ton: hayalet uğultusu, kaydıraklı trombon, yay
+  function wobble(freq, dur, { type = 'sine', vol = 0.2, to = freq, depth = 0.04, rate = 6, delay = 0 } = {}) {
+    if (!ctx) return;
+    const t = ctx.currentTime + delay, osc = ctx.createOscillator(), lfo = ctx.createOscillator(), amount = ctx.createGain(), g = ctx.createGain();
+    osc.type = type; lfo.frequency.value = rate;
+    osc.frequency.setValueAtTime(freq, t);
+    osc.frequency.exponentialRampToValueAtTime(Math.max(20, to), t + dur);
+    amount.gain.value = freq * depth;
+    lfo.connect(amount); amount.connect(osc.frequency);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(Math.max(0.0002, vol), t + Math.min(0.08, dur / 4));
+    g.gain.setValueAtTime(Math.max(0.0002, vol), t + dur * 0.7);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    osc.connect(g); g.connect(master);
+    osc.start(t); lfo.start(t); osc.stop(t + dur + 0.02); lfo.stop(t + dur + 0.02);
+  }
+  // nota adından frekans (A4 = 440)
+  const NOTE = { C: -9, D: -7, E: -5, F: -4, G: -2, A: 0, B: 2 };
+  const hz = name => 440 * 2 ** ((NOTE[name[0]] + 12 * (Number(name.slice(-1)) - 4)) / 12);
+  // lunapark müziği: oom-pa bas, akorlar ve buhar orgu ezgisi (32 adımlık döngü; null: sus)
+  const CARNIVAL = {
+    melody: ['E5', null, 'G5', null, 'C6', null, 'B5', 'A5', 'G5', null, 'E5', null, 'D5', null, 'C5', null,
+      'F5', null, 'A5', null, 'C6', null, 'B5', 'A5', 'G5', 'A5', 'G5', 'F5', 'E5', null, 'D5', null],
+    bass: ['C3', 'G2', 'C3', 'G2', 'F2', 'C3', 'G2', 'D3'],
+    chord: [['E4', 'G4'], ['E4', 'G4'], ['E4', 'G4'], ['E4', 'G4'], ['F4', 'A4'], ['F4', 'A4'], ['F4', 'B4'], ['D4', 'G4']],
+  };
 
   return {
     prefs,
@@ -83,6 +125,7 @@ export function createAudio() {
         engines = [engineVoice(), engineVoice(), engineVoice()]; // oyuncu + en yakın 2 bot
         screech = noiseLoop('bandpass', 1900, 7);
         jet = noiseLoop('lowpass', 900, 1);
+        fuse = noiseLoop('bandpass', 5200, 1.4);        // Bomba Parkı: elindeki bombanın fitili
       }
       ctx.resume();
     },
@@ -96,21 +139,33 @@ export function createAudio() {
       const near = cars.filter(c => c !== player)
         .map(c => ({ k: c.kart, d: Math.hypot(c.kart.x - me.x, c.kart.z - me.z) }))
         .sort((a, b) => a.d - b.d).slice(0, 2);
-      const voices = [{ k: me, vol: 0.11, gas: input.throttle }];
-      for (const o of near) voices.push({ k: o.k, vol: 0.05 * clamp(1 - o.d / 45, 0, 1), gas: false });
+      const voices = [{ k: me, vol: 0.13, gas: input.throttle, mine: true }];
+      for (const o of near) voices.push({ k: o.k, vol: 0.06 * clamp(1 - o.d / 45, 0, 1), gas: o.k.speed > 2 });
       engines.forEach((e, i) => {
         const v = voices[i];
-        if (!v || !running) { smooth(e.gain.gain, 0); return; }
-        const speedN = Math.abs(v.k.speed) / 28;
-        const gear = (Math.min(speedN, 0.999) * 3) % 1;       // vites hissi
-        let f = 48 + speedN * 70 + gear * 35 + v.k.boostExtra * 60 + i * 4;
-        if (v.k.startClock < goTime() && v.gas) f = 120;      // geri sayımda gaz
-        f *= vehicleOf(v.k.vehicle).pitch;
-        let vol = v.vol * (v.gas || speedN > 0.3 ? 1 : 0.6);
-        if (isStalled(v.k)) { f = 38; vol *= Math.random() < 0.5 ? 1 : 0.15; }
-        smooth(e.a.frequency, f); smooth(e.b.frequency, f * 0.5);
-        smooth(e.filter.frequency, 250 + f * 5);
-        smooth(e.gain.gain, vol, 0.04);
+        if (!v || !running) { smooth(e.gain.gain, 0); smooth(e.hissGain.gain, 0); return; }
+        // devir: dört vitesli; her viteste devir yükselir, vites değişince düşer (süzgeçle yumuşak geçer)
+        const speedN = clamp(Math.abs(v.k.speed) / 28, 0, 1.4), GEARS = 4;
+        const gear = Math.min(GEARS - 1, Math.floor(speedN * GEARS)), within = speedN * GEARS - gear;
+        let rpm = gear === 0 ? 0.08 + within * 0.92 : 0.35 + within * 0.65;
+        rpm = rpm * (1 + gear * 0.07) + v.k.boostExtra * 0.5;
+        const countdown = v.k.startClock < goTime();
+        if (countdown) rpm = v.gas ? 0.75 + Math.random() * 0.05 : 0.05;     // geri sayımda gaz kökleme
+        const pitch = vehicleOf(v.k.vehicle).pitch;
+        let f = (30 + rpm * 70) * pitch + i * 1.3;
+        const load = v.gas ? 1 : 0.35;                                       // gaz basılıyken parlak ve dolgun
+        let vol = v.vol * (0.55 + 0.45 * load) * (0.75 + 0.25 * Math.min(1, rpm));
+        if (isStalled(v.k)) { f = 26 * pitch; vol *= Math.random() < 0.5 ? 1 : 0.1; }
+        smooth(e.a.frequency, f, 0.06); smooth(e.b.frequency, f * 1.006, 0.06); smooth(e.sub.frequency, f * 0.5, 0.06);
+        smooth(e.filter.frequency, 180 + f * (2.2 + 3.5 * load), 0.08);
+        smooth(e.gain.gain, vol, 0.05);
+        smooth(e.hissFilter.frequency, 250 + f * 7, 0.08);
+        smooth(e.hissGain.gain, vol * (0.25 + 0.5 * load * rpm), 0.08);
+        // gazdan ayak çekilince yüksek devirde egzozdan kısa patlamalar (yalnızca kendi aracın)
+        if (v.mine) {
+          if (lastGas && !v.gas && rpm > 0.6 && !countdown) for (let p = 0; p < 3; p++) burst(0.04, 900 + Math.random() * 700, { vol: 0.09, type: 'bandpass', q: 2, delay: 0.05 + p * (0.06 + Math.random() * 0.08) });
+          lastGas = v.gas;
+        }
       });
       const sliding = running && me.drifting && Math.abs(me.slip) > F.slipThreshold;
       smooth(screech.gain.gain, sliding ? 0.05 + Math.min(0.09, Math.abs(me.slip) * 0.2) : 0);
@@ -128,21 +183,84 @@ export function createAudio() {
     horn(near) { if (ctx) for (const delay of [0, 0.55]) for (const f of [233, 294, 370]) tone(f, 0.45, { type: 'sawtooth', vol: 0.07 * near, delay }); },
     go() { tone(880, 0.5, { vol: 0.25 }); },
     /* ---------- Bomba Parkı ---------- */
-    tick(urgent) { if (ctx) tone(urgent ? 1650 : 1250, 0.05, { type: 'square', vol: urgent ? 0.13 : 0.08, to: urgent ? 1500 : 1100 }); },
-    boom(mine) {
+    // elindeki bombanın saati: tik / tak sırayla (tahta tokmak); son 3 saniyede araya alarm bibi girer
+    tick(rest, step) {
       if (!ctx) return;
-      burst(1.1, 1800, { vol: mine ? 0.8 : 0.4, to: 50 });
-      tone(80, 0.9, { type: 'sine', vol: mine ? 0.5 : 0.25, to: 24 });
-      tone(220, 0.5, { type: 'sawtooth', vol: mine ? 0.16 : 0.07, to: 40 });
+      const tock = step % 2 === 1, urgent = rest < 3;
+      burst(0.035, tock ? 1700 : 2600, { vol: urgent ? 0.5 : 0.34, type: 'bandpass', q: 6 });
+      tone(tock ? 820 : 1180, 0.045, { type: 'sine', vol: urgent ? 0.2 : 0.13, to: tock ? 760 : 1100 });
+      if (urgent) tone(rest < 1 ? 2100 : 1760, 0.07, { type: 'square', vol: 0.08, delay: 0.02 });
     },
+    // fitilin cızırtısı: 0 (bomba yok) … 1 (patlamak üzere)
+    setFuse(level) {
+      if (!fuse) return;
+      smooth(fuse.gain.gain, level > 0 ? 0.03 + level * 0.09 : 0, 0.04);
+      fuse.filter.frequency.value = 4200 + Math.random() * 2600;          // çıtırtı: her karede başka renk
+    },
+    // patlama: çatlama, gövde, yer sarsan alt ses, uzun gürleme ve sonra düşen parçalar. near: 0 (uzak) … 1 (senin bomban)
+    boom(near) {
+      if (!ctx || near <= 0) return;
+      const v = 0.25 + 0.75 * near;
+      burst(0.12, 6000, { vol: 0.55 * v, to: 1500, type: 'highpass' });
+      burst(1.3, 2600, { vol: 0.75 * v, to: 60 });
+      tone(95, 1.2, { type: 'sine', vol: 0.55 * v, to: 26 });
+      tone(180, 0.35, { type: 'triangle', vol: 0.18 * v, to: 45 });
+      burst(2.4, 320, { vol: 0.28 * v, to: 40, delay: 0.15 });
+      for (let i = 0; i < 6; i++) burst(0.05, 2500 + Math.random() * 3000, { vol: 0.12 * v * Math.random(), type: 'bandpass', q: 3, delay: 0.3 + Math.random() * 0.8 });
+    },
+    // bomba geçti. gotIt: sana geldi (kayan "eyvah" trombonu), değilse sen verdin (rahatlama zili)
     pass(gotIt) {
       if (!ctx) return;
-      if (gotIt) [880, 660, 440].forEach((f, i) => tone(f, 0.1, { type: 'square', vol: 0.14, delay: i * 0.07 }));
-      else [520, 780, 1040].forEach((f, i) => tone(f, 0.09, { type: 'triangle', vol: 0.16, delay: i * 0.06 }));
+      burst(0.22, 900, { vol: 0.22, to: 3500, type: 'bandpass', q: 1.5 });              // vınnn
+      if (gotIt) {
+        wobble(392, 0.32, { type: 'sawtooth', vol: 0.11, to: 370, depth: 0.025, rate: 7, delay: 0.05 });
+        wobble(349, 0.6, { type: 'sawtooth', vol: 0.11, to: 262, depth: 0.035, rate: 6, delay: 0.38 });
+      } else [523, 659, 784, 1047].forEach((f, i) => tone(f, 0.16, { type: 'triangle', vol: 0.15, delay: 0.04 + i * 0.06 }));
     },
-    warp() { if (ctx) { tone(240, 0.45, { type: 'triangle', vol: 0.2, to: 1300 }); burst(0.4, 1800, { vol: 0.12, to: 5000, type: 'bandpass', q: 2 }); } },
-    boing(v) { if (ctx) { tone(160, 0.25, { type: 'sine', vol: 0.28 * v, to: 520 }); tone(320, 0.18, { type: 'triangle', vol: 0.1 * v, to: 900, delay: 0.04 }); } },
-    hop() { if (ctx) tone(200, 0.3, { type: 'square', vol: 0.1, to: 620 }); },
+    // bomba gökten sana düştü: düşen ıslık, küt, ardından "eyvah"
+    bombDrop() {
+      if (!ctx) return;
+      tone(2200, 0.55, { type: 'sine', vol: 0.12, to: 420 });
+      tone(110, 0.25, { type: 'sine', vol: 0.35, to: 50, delay: 0.55 });
+      burst(0.15, 600, { vol: 0.25, to: 120, delay: 0.55 });
+      wobble(349, 0.55, { type: 'sawtooth', vol: 0.1, to: 262, depth: 0.035, rate: 6, delay: 0.8 });
+    },
+    // korku tüneli: girerken gıcırdayan kapı ve hayalet uğultusu, çıkarken hızlı vınlama
+    tunnelIn() {
+      if (!ctx) return;
+      wobble(160, 0.35, { type: 'sawtooth', vol: 0.06, to: 260, depth: 0.08, rate: 23 });
+      wobble(330, 1.1, { vol: 0.13, to: 520, depth: 0.06, rate: 5, delay: 0.15 });
+      wobble(440, 0.9, { vol: 0.07, to: 300, depth: 0.05, rate: 4.3, delay: 0.35 });
+    },
+    tunnelOut() { if (ctx) { burst(0.45, 300, { vol: 0.3, to: 3200, type: 'bandpass', q: 1.2 }); tone(260, 0.3, { type: 'triangle', vol: 0.1, to: 780 }); } },
+    // çarpışan araba tamponu: lastik "bonk" ve yaylı geri tepme
+    boing(v) {
+      if (!ctx) return;
+      tone(90, 0.12, { type: 'sine', vol: 0.32 * v, to: 60 });
+      wobble(200, 0.35, { vol: 0.2 * v, to: 560, depth: 0.12, rate: 18, delay: 0.02 });
+    },
+    // rampadan havalanma: yükselen hava
+    hop() { if (ctx) { burst(0.4, 500, { vol: 0.18, to: 2600, type: 'bandpass', q: 1.4 }); tone(220, 0.35, { type: 'triangle', vol: 0.08, to: 660 }); } },
+    // bombalı biri yakındayken kalp atışı (lub-dub). near: 0 … 1
+    heartbeat(near) {
+      if (!ctx) return;
+      tone(62, 0.13, { type: 'sine', vol: 0.3 * near, to: 45 });
+      tone(55, 0.12, { type: 'sine', vol: 0.22 * near, to: 40, delay: 0.17 });
+    },
+    // lunapark müziği. step: 0, 1, 2 … (her çağrı bir sekizlik); tension 0 … 1 (az araç kaldıkça biraz daha dolu)
+    carnival(step, tension) {
+      if (!ctx) return;
+      const i = step % 32, bar = Math.floor(i / 4), C = CARNIVAL;
+      const note = C.melody[i];
+      if (note) {
+        const f = hz(note);
+        tone(f, 0.2, { type: 'triangle', vol: 0.055 });
+        tone(f * 2, 0.12, { type: 'square', vol: 0.012 });                         // orgun ince borusu
+      }
+      if (i % 4 === 0) tone(hz(C.bass[bar]), 0.24, { type: 'triangle', vol: 0.11 });   // oom
+      if (i % 4 === 2) for (const n of C.chord[bar]) tone(hz(n), 0.1, { type: 'square', vol: 0.018 });   // pa
+      if (tension > 0.5 && i % 2 === 1) burst(0.04, 7000, { vol: 0.03 * tension, type: 'highpass' });     // zil
+    },
     /* ---------- İz Arenası ---------- */
     // arkadaki nabız: beat sırayla artar; tension 0 (kalabalık) … 1 (son iki)
     pulse(beat, tension) {
