@@ -91,6 +91,7 @@
     background: conic-gradient(from 225deg, var(--color) 0 calc(var(--fill, 0) * var(--sweep)), var(--empty) 0 var(--sweep), transparent 0);
     -webkit-mask: radial-gradient(closest-side, transparent calc(100% - 17px), #000 calc(100% - 16px)); mask: radial-gradient(closest-side, transparent calc(100% - 17px), #000 calc(100% - 16px)); }
   #bar.ready { --color: #f2a900; }
+  body.escape #bar, body.escape #barLbl { display: none; }   /* Kaçış'ta turbo yok */
   #bar.filling { --empty: #b9e0ff; }
   #bar.active { --color: var(--orange); animation: pulse .25s infinite alternate; }
   #mark { position: absolute; inset: 0; transform: rotate(calc(225deg + var(--sweep) / 2)); }
@@ -414,7 +415,7 @@
         </div>
       </div>
       <div class="solo">
-        <div class="soloBtns"><button id="soloBtn">Tek başına antrenman</button><button id="arenaBtn">İz Arenası (deneme)</button><button id="bombBtn">Bomba Parkı (deneme)</button><button id="sumoBtn">Sumo (deneme)</button></div>
+        <div class="soloBtns"><button id="soloBtn">Tek başına antrenman</button><button id="arenaBtn">İz Arenası (deneme)</button><button id="bombBtn">Bomba Parkı (deneme)</button><button id="sumoBtn">Sumo (deneme)</button><button id="escapeBtn">Kaçış (deneme)</button></div>
         <label class="opt"><input type="checkbox" id="soloItemsBox" checked> Tek başına modda eşyalar açık</label>
       </div>
     </div>
@@ -436,7 +437,7 @@
         <div class="vehicles" role="group" aria-label="Araç seçimi"></div>
         <h2>Yarış tipi</h2>
         <div id="formats" role="group" aria-label="Yarış tipi">
-          <button type="button" data-format="1">Tek yarış</button><button type="button" data-format="3">3 yarış</button><button type="button" data-format="5">5 yarış</button><button type="button" data-format="7">7 yarış</button><button type="button" data-format="ko">Eleme</button><button type="button" data-format="arena">İz Arenası</button><button type="button" data-format="bomb">Bomba Parkı</button><button type="button" data-format="sumo">Sumo</button>
+          <button type="button" data-format="1">Tek yarış</button><button type="button" data-format="3">3 yarış</button><button type="button" data-format="5">5 yarış</button><button type="button" data-format="7">7 yarış</button><button type="button" data-format="ko">Eleme</button><button type="button" data-format="arena">İz Arenası</button><button type="button" data-format="bomb">Bomba Parkı</button><button type="button" data-format="sumo">Sumo</button><button type="button" data-format="escape">Kaçış</button>
         </div>
         <h2>Harita <small id="mapNote" hidden>rastgele ve tekrarsız gelir</small></h2>
         <div class="maps" role="group" aria-label="Harita seçimi"></div>

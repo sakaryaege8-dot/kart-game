@@ -16,6 +16,8 @@
     "test:bomb-online": "node test/bomb-online.test.js",
     "test:sumo": "node test/sumo.test.js",
     "test:sumo-online": "node test/sumo-online.test.js",
+    "test:escape": "node test/escape.test.js",
+    "test:escape-online": "node test/escape-online.test.js",
     "test:arena-online": "node test/arena-online.test.js",
     "test:items": "node test/items.test.js",
     "test:mech": "node test/mechanics.test.js",

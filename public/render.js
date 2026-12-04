@@ -22,6 +22,7 @@ import { createTrails, createArenaFx } from './arena-view.js';
 import { buildArena } from './arena-world.js';
 import { buildBombPark } from './bomb-world.js';
 import { buildSumoRing } from './sumo-world.js';
+import { buildEscapeRoad } from './escape-world.js';
 import { TRAIL } from '/shared/arena.js';
 
 export function createRenderer(canvas, initialTrack) {
@@ -121,11 +122,11 @@ function buildArenaLevel() {
   paintTheme(THEMES[track.theme]);
   // önceki harita yokuşluysa zemin tepeli kalmasın (araçlar tepeciklerin içinde kayboluyordu)
   if (ground.geometry !== flatGround) { ground.geometry.dispose(); ground.geometry = flatGround; }
-  const decor = track.bomb ? buildBombPark(level) : track.sumo ? buildSumoRing(level) : buildArena(level);
+  const decor = track.bomb ? buildBombPark(level) : track.sumo ? buildSumoRing(level) : track.escape ? buildEscapeRoad(level) : buildArena(level);
   const none = () => {};
   rollGumballs = rollSnowballs = runGeysers = dropRocks = bobSprings = tipDominoes = runBelts = runLasers = runJump = runTrain = runStorm = runTornadoes = none;
   roadSurface = { emissive: new THREE.Color() };
-  scenery = { update: (dt, target) => decor.update(dt, camera, target), shrink: decor.shrink, bombs: decor.bombs || none };
+  scenery = { update: (dt, target) => decor.update(dt, camera, target), shrink: decor.shrink, bombs: decor.bombs || none, live: decor.live || none };
   padTexture = { offset: { y: 0 } };
   snowfall = null; dustColor = undefined;
 }
@@ -482,7 +483,7 @@ function render({ cars, me, alpha, dt, steer, maxSpeed, offset, items, arena = n
     if (isMe) mine = { pos, v };
   }
   trails.update(arena, tails);
-  if (arena) { scenery.shrink(arena.time); scenery.bombs(arena, tails); }
+  if (arena) { scenery.shrink(arena.time); scenery.bombs(arena, tails); scenery.live?.(arena); }
   arenaFx.update(dt, arena, tails, me);
   sky.position.set(camera.position.x, 0, camera.position.z);
   // zıplayan pist: yol yanıp söner
@@ -516,7 +517,7 @@ function render({ cars, me, alpha, dt, steer, maxSpeed, offset, items, arena = n
   const speedN = clamp(Math.abs(kart.speed) / maxSpeed, 0, 1.6);
   // süzülürken kamera geri ve yukarı çekilip manzarayı gösterir, inince yumuşakça döner
   cam.air = lerp(cam.air, kart.floaty && kart.jumpTime > 0 ? 1 : 0, 1 - Math.exp(-3.5 * dt));
-  const wide = track.bomb ? 0.45 : track.sumo ? 0.5 : track.arena ? 1 : 0;   // arenada geniş alan görünsün diye kamera iyice geride ve yüksekte
+  const wide = track.bomb ? 0.45 : track.sumo ? 0.5 : track.escape ? 0.3 : track.arena ? 1 : 0;   // arenada geniş alan görünsün diye kamera iyice geride ve yüksekte
   const dist = mine.v.spec.camDist + speedN * 1.2 + cam.air * 4.5 + wide * 10, height = mine.v.spec.camHeight + cam.air * 2.2 + wide * 12;
   // geriye bakış: tuş basılıyken kamera aracın önüne geçip arkayı gösterir; geçiş anında kaymadan atlar
   const viewYaw = cam.yaw + (lookBack ? Math.PI : 0);

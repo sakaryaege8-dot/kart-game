@@ -4,6 +4,11 @@ export const THEMES = {
     sky: { top: 0x24184f, mid: 0xa8457f, low: 0xffa36b, cloud: 0xd884a4 },
     ground: ['#3f8746', '#3a7f42'], bounce: 0x5a3f80, sun: 0xffb48a, ambient: 0xb4a4e6,
   },
+  escape: {                                                // Kaçış: lav dalgasından kaçış, volkanik akşam (zemini yol kendisi çizer)
+    sky: { top: 0x2a1030, mid: 0xa8382e, low: 0xff8a45, cloud: 0x8a4a4a },
+    ground: ['#3a2a2e', '#36272b'], bounce: 0xff5a20, sun: 0xffb486, ambient: 0xffcdb8,
+    space: true,
+  },
   sumo: {                                                  // Sumo: gün batımında bulutların üstünde gök tapınağı (altı boşluk)
     sky: { top: 0x2c2672, mid: 0xf27a78, low: 0xffbf86, cloud: 0xffc9b4 },
     ground: ['#c9b28a', '#c2aa80'], bounce: 0x9a6a9a, sun: 0xffc896, ambient: 0xffdcd0,

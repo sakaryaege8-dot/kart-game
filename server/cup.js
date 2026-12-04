@@ -1,9 +1,9 @@
 // Seri yarışlar. Turnuva: sıraya göre puan ve genel sıralama. Eleme ('ko'): her yarışın sonuncusu elenir,
-// son kalan kazanır. İz Arenası ('arena'), Bomba Parkı ('bomb') ve Sumo ('sumo') maçı: belli sayıda tur kazanan alır. Puan, galibiyet ve elenme koltuğa (renge) yazılır; oyuncu koltuğunu seri boyunca korur.
+// son kalan kazanır. İz Arenası ('arena'), Bomba Parkı ('bomb'), Sumo ('sumo') ve Kaçış ('escape') maçı: belli sayıda tur kazanan alır. Puan, galibiyet ve elenme koltuğa (renge) yazılır; oyuncu koltuğunu seri boyunca korur.
 import { MAPS, DRIVERS, makeRoster, cleanVehicle } from '../shared/sim.js';
 import { MATCH } from '../shared/arena.js';
 
-export const FORMATS = [1, 3, 5, 7, 'ko', 'arena', 'bomb', 'sumo']; // 1: tek yarış, 'ko': eleme, 'arena': İz Arenası, 'bomb': Bomba Parkı, 'sumo': Sumo
+export const FORMATS = [1, 3, 5, 7, 'ko', 'arena', 'bomb', 'sumo', 'escape']; // 1: tek yarış, 'ko': eleme, 'arena': İz Arenası, 'bomb': Bomba Parkı, 'sumo': Sumo, 'escape': Kaçış
 export const POINTS = [10, 8, 6, 5, 4, 3, 2, 1];  // sıraya göre; yarışı bitiremeyen 0 alır
 export const cleanFormat = value => FORMATS.includes(value) ? value : 1;
 
@@ -20,15 +20,15 @@ function shuffle(list) {
 const slot = (owner, botVehicle) => ({ owner, botVehicle, vehicle: botVehicle, name: '', human: false, points: 0, wins: 0, gained: 0, place: 0, out: null });
 
 export function createCup(total, players, bots, seed) {
-  // Bomba Parkı ve Sumo maçı, İz Arenası maçıyla aynı işler (arena: true); yalnızca oynanan oyun başkadır
-  const ko = total === 'ko', bomb = total === 'bomb', sumo = total === 'sumo', arena = total === 'arena' || bomb || sumo;
+  // Bomba Parkı, Sumo ve Kaçış maçı, İz Arenası maçıyla aynı işler (arena: true); yalnızca oynanan oyun başkadır
+  const ko = total === 'ko', bomb = total === 'bomb', sumo = total === 'sumo', escape = total === 'escape', arena = total === 'arena' || bomb || sumo || escape;
   const size = bots ? DRIVERS.length : players.length;
   const vehicles = makeRoster([], DRIVERS.length, seed).map(r => r.vehicle);   // botların aracı turnuva boyunca aynı
   // elemede tek kişi kalana dek yarışılır
   // arenada total, maçı almak için gereken galibiyettir; tur sayısı önceden belli değildir
   const races = arena ? MATCH.target : ko ? Math.min(size - 1, Object.keys(MAPS).length) : total;
   return {
-    ko, arena, bomb, sumo, total: races, index: 0, scored: false, final: false, timer: null, nextAt: null, cars: [],
+    ko, arena, bomb, sumo, escape, total: races, index: 0, scored: false, final: false, timer: null, nextAt: null, cars: [],
     // elemede haritalar menüdeki sırayla gelir, turnuvada rastgele ve tekrarsız
     maps: arena ? [] : (ko ? Object.keys(MAPS) : shuffle(Object.keys(MAPS))).slice(0, races),
     slots: Array.from({ length: size }, (_, k) => slot(players[k]?.id ?? null, vehicles[k])),
@@ -101,7 +101,7 @@ export const cupOrder = cup => cup.slots.map((s, car) => ({ ...s, car }))
 export function cupView(cup, players) {
   if (!cup) return null;
   return {
-    ko: cup.ko, arena: cup.arena, bomb: cup.bomb, sumo: cup.sumo, total: cup.total, race: cup.index + 1, scored: cup.scored, final: cup.final,
+    ko: cup.ko, arena: cup.arena, bomb: cup.bomb, sumo: cup.sumo, escape: cup.escape, total: cup.total, race: cup.index + 1, scored: cup.scored, final: cup.final,
     map: cup.maps[cup.index], nextMap: cup.final ? null : cup.maps[cup.index + (cup.scored ? 1 : 0)],
     nextIn: cup.nextAt ? Math.max(0, (cup.nextAt - Date.now()) / 1000) : null,
     table: cupOrder(cup).map(s => ({

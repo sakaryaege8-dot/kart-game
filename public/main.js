@@ -11,6 +11,7 @@ import { createRenderer } from './render.js';
 import { createOnlineSession, createSpectatorSession } from './net.js';
 import { BOMB, PARK, armsAt, bombOf, createBomb, resetBomb, stepBomb, createBombTrack } from '/shared/bomb.js';
 import { SUMO, radiusAt as sumoRadiusAt, standing as sumoStanding, createSumo, resetSumo, stepSumo, createSumoTrack } from '/shared/sumo.js';
+import { ESCAPE, solidsOf as escapeSolids, hittersOf as escapeHitters, createEscape, resetEscape, stepEscape, createEscapeTrack } from '/shared/escape.js';
 import { createOnlineArenaSession, createWatcher, RESULT_DELAY } from './arena-net.js';
 import { vehiclePreviews, kartPictures, mapPreview } from './previews.js';
 
@@ -89,14 +90,14 @@ function createSoloSession(running) {
 }
 
 /* ===================== İz Arenası (tek başına; online oturum arena-net.js içinde) ===================== */
-const arenaTrack = createArenaTrack(), bombTrack = createBombTrack(), sumoTrack = createSumoTrack();
-const kindTrack = kind => kind === 'bomb' ? bombTrack : kind === 'sumo' ? sumoTrack : arenaTrack;
+const arenaTrack = createArenaTrack(), bombTrack = createBombTrack(), sumoTrack = createSumoTrack(), escapeTrack = createEscapeTrack();
+const kindTrack = kind => ({ bomb: bombTrack, sumo: sumoTrack, escape: escapeTrack })[kind] || arenaTrack;
 const ARENA_CARS = 8;
 const NEXT_ROUND_AFTER = 8;         // puan tablosundan bu kadar sonra sıradaki tur kendiliğinden başlar
 // kind: 'trail' (İz Arenası), 'bomb' (Bomba Parkı) ya da 'sumo'; hepsi aynı maç ve izleme düzenini kullanır
 function createArenaSession(kind = 'trail') {
   let seed = 1 + Math.floor(Math.random() * 100000);
-  const [create, reset, step] = kind === 'bomb' ? [createBomb, resetBomb, stepBomb] : kind === 'sumo' ? [createSumo, resetSumo, stepSumo] : [createArena, resetArena, stepArena];
+  const [create, reset, step] = kind === 'bomb' ? [createBomb, resetBomb, stepBomb] : kind === 'sumo' ? [createSumo, resetSumo, stepSumo] : kind === 'escape' ? [createEscape, resetEscape, stepEscape] : [createArena, resetArena, stepArena];
   const world = create([{ name: 'Sen', vehicle: myVehicle }], ARENA_CARS, seed);
   const mine = world.cars[0];
   let acc = 0, match = createMatch(world);
@@ -159,6 +160,13 @@ function startArena(kind = 'trail') {
   showScreen('game');
 }
 
+// lav yaklaşınca ekran kenarlarında kızıl parıltı (kamera lavın içinde kalsa da tehlike belli olsun)
+const lavaGlow = document.createElement('div');
+lavaGlow.id = 'lavaGlow';
+Object.assign(lavaGlow.style, { position: 'fixed', inset: '0', pointerEvents: 'none', opacity: '0',
+  background: 'radial-gradient(ellipse at 50% 45%, rgba(255,90,20,0) 52%, rgba(255,80,20,.55) 85%, rgba(200,30,10,.85) 100%), linear-gradient(to top, rgba(255,90,20,.55), rgba(255,90,20,0) 32%)' });
+el('c').after(lavaGlow);                          // oyun görüntüsünün hemen üstünde, HUD'un altında
+
 let session = null;
 function useSession(next) {
   session = next;
@@ -169,7 +177,10 @@ function useSession(next) {
   document.body.classList.toggle('arena', !!next.arena);
   document.body.classList.toggle('bombpark', !!next.world.bomb);
   document.body.classList.toggle('sumo', !!next.world.sumo);
-  setText(el('help'), next.world.bomb ? BOMB_HELP : next.world.sumo ? SUMO_HELP : next.arena ? ARENA_HELP : RACE_HELP);
+  document.body.classList.toggle('escape', !!next.world.escape);
+  lavaGlow.style.opacity = '0';
+  audio.setLava(0);                                  // önceki Kaçış turundan kalan gürleme susar
+  setText(el('help'), next.world.bomb ? BOMB_HELP : next.world.sumo ? SUMO_HELP : next.world.escape ? ESCAPE_HELP : next.arena ? ARENA_HELP : RACE_HELP);
   // turbo halkasının boyu deponun büyüklüğünü gösterir
   barEl.style.setProperty('--tank', (VEHICLES[type].tank / MAX_TANK).toFixed(3));
   setText(el('vehicleName'), VEHICLES[type].name.toLocaleUpperCase('tr'));
@@ -239,6 +250,7 @@ let helpTimer = 0;
 const HELP_MS = 9000;
 const RACE_HELP = el('help').textContent;
 const BOMB_HELP = `Bombalıysan birine çarp, bomba ona geçer · Süre bitince bomba kimdeyse elenir · Korku tüneline gir, öbür kapıdan çık · W gaz · S fren · A D / ← → dönüş · Space drift · Shift turbo · R turu yinele · M ses · H panel · Esc menü`;
+const ESCAPE_HELP = 'Arkandan lav geliyor: hep ileri! · Engellere çarpma, yavaşlarsın · Lav yakalarsa elenirsin · Drift ve turbo yok · W gaz · S fren · A D / ← → dönüş · R turu yinele · M ses · H panel · Esc menü';
 const SUMO_HELP = `Rakiplerini platformdan aşağı it · Turboyla çarpmak çok sert iter · ${SUMO.shrinkAfter}. saniyeden sonra platform küçülür · W gaz · S fren · A D / ← → dönüş · Space drift · Shift turbo · R turu yinele · M ses · H panel · Esc menü`;
 const ARENA_HELP = `İze ya da duvara çarpan elenir · ${ARENA.shrinkAfter}. saniyede alan daralır · Gaz kendiliğinden · A D / ← → dönüş · Shift turbo · E güç · R turu yinele · M ses · H panel · Esc menü`;
 function showScreen(name) {
@@ -358,7 +370,7 @@ async function connect() {
         onCorrection: (id, dx, dz, dh, dm) => view.shiftPrevious(id, dx, dz, dh, dm),
       };
       if (start.arena) {
-        useArena(start.bomb ? bombTrack : start.sumo ? sumoTrack : arenaTrack);
+        useArena(start.bomb ? bombTrack : start.sumo ? sumoTrack : start.escape ? escapeTrack : arenaTrack);
         useSession(createOnlineArenaSession({ ...net, onSwitch: () => view.cut() }));
       } else {
         useMap(start.map);
@@ -574,19 +586,19 @@ function onRoom(next) {
   el('itemsBox').disabled = !host || room.state === 'racing';
   el('startBtn').hidden = !host;
   el('startBtn').disabled = room.state === 'racing';
-  const tournament = room.format !== 1, ko = room.format === 'ko', bombs = room.format === 'bomb', sumo = room.format === 'sumo', arena = room.format === 'arena' || bombs || sumo;
+  const tournament = room.format !== 1, ko = room.format === 'ko', bombs = room.format === 'bomb', sumo = room.format === 'sumo', escape = room.format === 'escape', arena = room.format === 'arena' || bombs || sumo || escape;
   const locked = !host || room.state === 'racing' || cupRunning();
   for (const b of el('formats').children) {
     b.setAttribute('aria-pressed', String(b.dataset.format === String(room.format)));
     b.disabled = locked;
   }
   el('mapNote').hidden = !tournament;
-  setText(el('mapNote'), bombs ? 'Bomba Parkı kendi alanında (Lunapark) oynanır' : sumo ? 'Sumo kendi platformunda oynanır' : arena ? 'İz Arenası kendi alanında oynanır' : ko ? 'sırayla gelir' : 'rastgele ve tekrarsız gelir');
+  setText(el('mapNote'), bombs ? 'Bomba Parkı kendi alanında (Lunapark) oynanır' : sumo ? 'Sumo kendi platformunda oynanır' : escape ? 'Kaçış kendi yolunda oynanır' : arena ? 'İz Arenası kendi alanında oynanır' : ko ? 'sırayla gelir' : 'rastgele ve tekrarsız gelir');
   el('botsBox').disabled = locked;
   el('itemsBox').disabled = locked || arena;
-  setText(el('startBtn'), cupRunning() ? (room.cup.arena ? 'Sıradaki tur' : 'Sıradaki yarış') : bombs ? 'Bomba maçını başlat' : sumo ? 'Sumo maçını başlat' : arena ? 'Arena maçını başlat' : ko ? 'Elemeyi başlat' : tournament ? 'Turnuvayı başlat' : 'Yarışı başlat');
+  setText(el('startBtn'), cupRunning() ? (room.cup.arena ? 'Sıradaki tur' : 'Sıradaki yarış') : bombs ? 'Bomba maçını başlat' : sumo ? 'Sumo maçını başlat' : escape ? 'Kaçış maçını başlat' : arena ? 'Arena maçını başlat' : ko ? 'Elemeyi başlat' : tournament ? 'Turnuvayı başlat' : 'Yarışı başlat');
   showMap(tournament ? null : room.map, locked || tournament);
-  setText(el('lobbyStatus'), cupRunning() && room.cup.arena ? `${room.cup.bomb ? 'Bomba' : room.cup.sumo ? 'Sumo' : 'Arena'} maçı sürüyor (tur ${room.cup.race}) — sıradaki turda sen de varsın.`
+  setText(el('lobbyStatus'), cupRunning() && room.cup.arena ? `${room.cup.bomb ? 'Bomba' : room.cup.sumo ? 'Sumo' : room.cup.escape ? 'Kaçış' : 'Arena'} maçı sürüyor (tur ${room.cup.race}) — sıradaki turda sen de varsın.`
     : cupRunning() && room.cup.ko ? `Eleme sürüyor (yarış ${room.cup.race}/${room.cup.total}) — ${racingInKo() ? 'sıradaki yarışta sen de varsın.' : 'yarışlar başlayınca izlersin.'}`
     : cupRunning() ? `Turnuva sürüyor (yarış ${room.cup.race}/${room.cup.total}) — sıradaki yarışta sen de varsın.`
     : room.state === 'racing' ? 'Yarış sürüyor — bir sonrakinde sen de varsın.'
@@ -615,10 +627,11 @@ el('soloBtn').addEventListener('click', e => { e.currentTarget.blur(); startSolo
 el('arenaBtn').addEventListener('click', e => { e.currentTarget.blur(); startArena(); });
 el('bombBtn').addEventListener('click', e => { e.currentTarget.blur(); startArena('bomb'); });
 el('sumoBtn').addEventListener('click', e => { e.currentTarget.blur(); startArena('sumo'); });
+el('escapeBtn').addEventListener('click', e => { e.currentTarget.blur(); startArena('escape'); });
 el('startBtn').addEventListener('click', e => { e.currentTarget.blur(); audio.unlock(); socket.emit('start'); });
 el('formats').addEventListener('click', e => {
   const button = e.target.closest('button');
-  if (button) { button.blur(); const value = button.dataset.format; socket.emit('setFormat', ['ko', 'arena', 'bomb', 'sumo'].includes(value) ? value : Number(value)); }
+  if (button) { button.blur(); const value = button.dataset.format; socket.emit('setFormat', ['ko', 'arena', 'bomb', 'sumo', 'escape'].includes(value) ? value : Number(value)); }
 });
 el('botsBox').addEventListener('change', e => socket.emit('setBots', e.target.checked));
 el('itemsBox').addEventListener('change', e => socket.emit('setItems', e.target.checked));
@@ -858,6 +871,7 @@ function handleEvents(events) {
     if (ev.type === 'arenaOver') { audio.roundEnd(ev.winner === session.mine?.id); continue; }
     if (session.world.bomb && handleBombEvent(ev)) continue;
     if (session.world.sumo && handleSumoEvent(ev)) continue;
+    if (session.world.escape && handleEscapeEvent(ev)) continue;
     if (ev.type === 'box' || ev.type === 'power' || ev.type === 'shield') {
       const power = POWERS[ev.power || 'shield'], ours = ev.car === session.me.id;
       view.powerBurst(ev.x, ev.z, power.color, ev.type === 'power' && ev.power === 'wipe' ? 1.05 : 0.35);
@@ -982,6 +996,7 @@ function updateHud(dt) {
   if (pending) { updateHostButtons(); if (!resultsEl.hidden) updateResultButtons(); }   // onay süresi dolunca yazılar eski haline döner
   if (session.world.bomb) { updateBombFeel(dt); updateBombHud(); updateArenaMatch(); return; }
   if (session.world.sumo) { updateSumoFeel(dt); updateSumoHud(); updateArenaMatch(); return; }
+  if (session.world.escape) { updateEscapeFeel(dt); updateEscapeHud(); updateArenaMatch(); return; }
   if (session.arena) { updateArenaFeel(dt); updateArenaHud(); updateArenaMatch(); return; }
   const closing = screen === 'game' ? nearCrossing(kart) : null;
   if (closing) {
@@ -1335,6 +1350,89 @@ function updateSumoHud() {
   glitch.update(0, 0);
 }
 
+/* ---------- Kaçış: olaylar, lav uyarısı, yazılar ---------- */
+function handleEscapeEvent(ev) {
+  const { world } = session, me = session.me, mine = ev.car === me.id;
+  if (ev.type === 'startBoost') return true;                          // bu modda start turbosu yok, yazısı da çıkmaz
+  if (ev.type === 'out') {
+    view.powerBurst(ev.x, ev.z, '#ff6a1a', 0.7);
+    const near = Math.hypot(ev.x - me.kart.x, ev.z - me.kart.z);
+    audio.sizzle(mine ? 1 : clamp(1 - near / 60, 0, 0.5));
+    if (mine) view.shake(0.9);
+    return true;
+  }
+  if (ev.type === 'smash') {
+    view.powerBurst(ev.x, ev.z, ev.kind === 'ball' ? '#b9b0c8' : '#ffb45a', 0.3);
+    const near = Math.hypot(ev.x - me.kart.x, ev.z - me.kart.z);
+    audio.smash(ev.kind, mine ? 1 : clamp(1 - near / 40, 0, 0.4));
+    if (mine && !session.spectator) { view.shake(0.6); flashText = ev.kind === 'ball' ? 'sarkaç çarptı!' : 'varil çarptı!'; flashTimer = 1.1; }
+    return true;
+  }
+  if (ev.type === 'wallHit') {
+    if (mine) { audio.onEvent({ type: 'wall', strength: ev.strength }, true); if (ev.strength > 10) view.shake(Math.min(0.5, ev.strength / 30)); }
+    return true;
+  }
+  return false;
+}
+function escapeGap(car) { return car.kart.z - session.world.lava; }
+function updateEscapeFeel(dt) {
+  const { world, mine } = session;
+  const left = world.cars.filter(c => !c.out).length;
+  const live = screen === 'game' && !world.over && !session.ended && world.time > 0;
+  // lav yaklaştıkça hızlanan nabız
+  const gap = mine && !mine.out ? escapeGap(mine) : 60;
+  if (live) {
+    const tension = clamp(1 - (gap - 6) / 40, 0, 1);
+    beatTimer -= dt;
+    if (beatTimer <= 0) { audio.chase(beat++, tension); beatTimer = 0.15 - tension * 0.04; }
+  } else { beatTimer = 0; beat = 0; }
+  // arkadaki lavın gürlemesi: izlenen araca uzaklığa göre
+  const heard = live && session.me && !session.me.out ? clamp(1 - (escapeGap(session.me) - 3) / 45, 0, 1) : 0;
+  audio.setLava(heard);
+  if (live && mine && !mine.out && !session.spectator && gap < 10) view.shake(0.05 + 0.08 * (1 - gap / 10));
+  const glow = screen === 'game' && !world.over && session.me && !session.me.out ? clamp(1 - (escapeGap(session.me) - 4) / 20, 0, 1) : 0;
+  lavaGlow.style.opacity = (glow * (0.85 + 0.15 * Math.sin(performance.now() / 120))).toFixed(3);
+  if (live && left === 2 && world.cars.length > 2 && !session.duelShown?.has(world.cars)) {
+    session.duelShown = new Set([world.cars]);
+    session.duelTimer = 1.8; audio.lastTwo();
+  }
+  if (left > 2) session.duelShown = null;
+  session.duelTimer = Math.max(0, (session.duelTimer || 0) - dt);
+}
+function updateEscapeHud() {
+  const { world, mine } = session;
+  setText(el('leftNo'), String(world.cars.filter(c => !c.out).length));
+  setText(el('leftTotal'), `/${world.cars.length} araç`);
+  if (world.over) session.endedAt ??= world.time;
+  const time = Math.floor(Math.max(0, session.endedAt ?? world.time));
+  setText(el('arenaTime'), `${Math.floor(time / 60)}:${String(time % 60).padStart(2, '0')}`);
+  // eşya kutusunda: gidilen yol ve lavın uzaklığı
+  const watched = session.me, gap = escapeGap(watched);
+  const slot = el('itemSlot');
+  slot.hidden = screen !== 'game';
+  setText(el('itemName'), `${Math.max(0, Math.round(watched.best))} m`);
+  setText(el('itemHint'), watched.out ? 'lav yakaladı' : `lav ${Math.max(0, Math.round(gap))} m geride`);
+  slot.style.setProperty('--item', watched.out || gap < ESCAPE.warn ? '#ff3b1f' : gap < 30 ? '#ffb02e' : '#3fd07a');
+  slot.classList.add('full');
+  let html = '';
+  if (screen !== 'game' || !resultsEl.hidden) html = '';
+  else if (pending && askText(pending.action)) html = `<span style="color:var(--yellow)">${askText(pending.action)}</span>`;
+  else if (world.over) {
+    const name = id => esc(world.cars[id].name);
+    html = world.winner === mine?.id ? '<span style="color:#ffd23f">TURU KAZANDIN!</span>'
+      : world.winner === null ? 'BERABERE' : `<span style="color:${hex(world.cars[world.winner].color)}">${name(world.winner)} KAZANDI</span>`;
+  } else if (!mine || mine.out) {
+    html = session.spectator
+      ? `<span style="color:#fff">İZLİYORSUN: ${esc(session.me.name)}</span><small>lav yakaladı · ← → başka araç</small>`
+      : '<span style="color:#ff5a3c">LAV YAKALADI!</span><small>elendin</small>';
+  } else if (world.time < 3) html = '<span style="color:#ff8a3d">KAÇ!</span><small>arkandan lav geliyor</small>';
+  else if (gap < ESCAPE.warn) html = '<span style="color:#ff3b1f">LAV YAKLAŞIYOR!</span><small>gaz!</small>';
+  else if (session.duelTimer > 0) html = '<span style="color:#ff6ad5">SON İKİ!</span>';
+  else if (flashTimer > 0) html = `<span style="color:#6ff4ff">${flashText.toLocaleUpperCase('tr')}</span>`;
+  if (statusEl.dataset.html !== html) { statusEl.dataset.html = html; statusEl.innerHTML = html; }
+  glitch.update(0, 0);
+}
+
 // galibiyetler dolu / boş noktalarla
 const pips = (wins, target) => `<span class="pips">${'<u class="on"></u>'.repeat(wins)}${'<u></u>'.repeat(target - wins)}</span>`;
 let scoreHtml = '';
@@ -1382,7 +1480,7 @@ function showArenaResults(table, match) {
   el('standTable').hidden = true; el('resTable').hidden = true;
   el('cupTable').innerHTML = (final ? '' : '<tr><th>Maç durumu</th><th></th><th>Galibiyet</th></tr>') + table.slice(top.length).map((row, k) => {
     const car = world.cars[row.id];
-    return `<tr class="${car === mine ? 'me' : ''}"><td>${top.length + k + 1}. <i style="background:${hex(car.color)}"></i>${esc(car.name)} <small class="veh">${VEHICLES[car.kart.vehicle].name}${world.given ? ` · bombayı ${world.given[car.id]} kez verdi` : ''}${world.pushed ? ` · ${world.pushed[car.id]} kişi düşürdü` : ''}</small></td>`
+    return `<tr class="${car === mine ? 'me' : ''}"><td>${top.length + k + 1}. <i style="background:${hex(car.color)}"></i>${esc(car.name)} <small class="veh">${VEHICLES[car.kart.vehicle].name}${world.given ? ` · bombayı ${world.given[car.id]} kez verdi` : ''}${world.pushed ? ` · ${world.pushed[car.id]} kişi düşürdü` : ''}${world.escape ? ` · ${Math.round(car.best)} m` : ''}</small></td>`
       + `<td class="gain">${!final && world.winner === row.id ? '+1' : ''}</td><td>${pips(row.wins, match.target)}</td></tr>`;
   }).join('');
   el('cupTable').hidden = false;
@@ -1407,6 +1505,7 @@ let mapView;
 function drawMapBase() {
   if (track.bomb) { drawBombBase(); return; }
   if (track.sumo) { drawSumoBase(); return; }
+  if (track.escape) { mapBase.getContext('2d').clearRect(0, 0, mapBase.width, mapBase.height); mapView = { k: 1, ox: 0, oz: 0 }; return; }
   if (track.arena) { drawArenaBase(); return; }
   let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
   for (let i = 0; i < track.n; i++) {
@@ -1625,7 +1724,43 @@ function drawMapTrails() {
   mapCtx.restore();
 }
 drawMapBase();
+// Kaçış: yukarı doğru akan yol şeridi; altta lav, üstte engeller, araçlar ok
+function drawEscapeMap() {
+  const { width: w, height: h } = mapCanvas, world = session.world, me = session.me;
+  const k = (w - 20) / (2 * ESCAPE.half), base = me.out ? Math.max(world.lava + 10, me.best) : me.kart.z;
+  const X = x => w / 2 + x * k, Y = z => h * 0.75 - (z - base) * k * 0.2;   // ileriye ~110 birim görünür
+  mapCtx.clearRect(0, 0, w, h);
+  mapCtx.fillStyle = '#4a4049'; mapCtx.fillRect(X(-ESCAPE.half), 0, 2 * ESCAPE.half * k, h);
+  mapCtx.fillStyle = '#e8dccf'; mapCtx.fillRect(X(-ESCAPE.half) - 3, 0, 3, h); mapCtx.fillRect(X(ESCAPE.half), 0, 3, h);
+  for (const o of world.obstacles) {
+    if (Y(o.z) < -40 || Y(o.z) > h + 40) continue;
+    mapCtx.fillStyle = '#ffb02e';
+    for (const s of escapeSolids(o, world.time)) mapCtx.fillRect(X(s.x - s.hw), Y(s.z + s.hd), Math.max(3, s.hw * 2 * k), Math.max(3, s.hd * 2 * k * 0.2));
+    mapCtx.fillStyle = '#e8e2f0';
+    for (const t of escapeHitters(o, world.time)) { mapCtx.beginPath(); mapCtx.arc(X(t.x), Y(t.z), Math.max(3, t.r * k), 0, Math.PI * 2); mapCtx.fill(); }
+  }
+  const lavaY = Y(world.lava);                                     // lav ve gerisi
+  if (lavaY < h) {
+    const grad = mapCtx.createLinearGradient(0, lavaY, 0, lavaY + 20);
+    grad.addColorStop(0, '#ffd23f'); grad.addColorStop(0.3, '#ff6a1a'); grad.addColorStop(1, '#b8261a');
+    mapCtx.fillStyle = grad; mapCtx.fillRect(0, Math.max(0, lavaY), w, h - Math.max(0, lavaY));
+  }
+  const cars = [...world.cars].sort((a, b) => (a === me) - (b === me));
+  for (const car of cars) {
+    if (car.out) continue;
+    const p = car.kart, size = car === me ? 1 : 0.7;
+    mapCtx.save();
+    mapCtx.translate(X(p.x), Y(p.z));
+    mapCtx.rotate(Math.atan2(-Math.cos(p.heading), Math.sin(p.heading)));
+    mapCtx.scale(size, size);
+    mapCtx.beginPath(); mapCtx.moveTo(14, 0); mapCtx.lineTo(-9, 9); mapCtx.lineTo(-4, 0); mapCtx.lineTo(-9, -9); mapCtx.closePath();
+    mapCtx.fillStyle = hex(car.color); mapCtx.strokeStyle = '#10141e'; mapCtx.lineWidth = 3;
+    mapCtx.stroke(); mapCtx.fill();
+    mapCtx.restore();
+  }
+}
 function drawMinimap() {
+  if (session.world.escape) { drawEscapeMap(); return; }
   mapCtx.clearRect(0, 0, mapCanvas.width, mapCanvas.height);
   mapCtx.drawImage(mapBase, 0, 0);
   if (session.arena) drawMapTrails();

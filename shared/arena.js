@@ -254,10 +254,12 @@ function scoreRound(match, world) {
   return true;
 }
 function nextRound(match) { match.round++; match.scored = false; }
-// sıralama: galibiyet, eşitse son turda daha uzun dayanan
+// sıralama: galibiyet, eşitse son turda daha uzun dayanan; o da eşitse (Kaçış'ta aynı anda yakalananlar) daha ileri giden
 function matchTable(match, world) {
   const lasted = car => car.out ? car.out.time : Infinity;
-  return [...world.cars].sort((a, b) => match.wins[b.id] - match.wins[a.id] || (lasted(a) === lasted(b) ? a.id - b.id : lasted(b) > lasted(a) ? 1 : -1))
+  const went = car => car.best ?? 0;
+  return [...world.cars].sort((a, b) => match.wins[b.id] - match.wins[a.id]
+    || (lasted(a) !== lasted(b) ? (lasted(b) > lasted(a) ? 1 : -1) : went(b) - went(a) || a.id - b.id))
     .map(car => ({ id: car.id, wins: match.wins[car.id] }));
 }
 

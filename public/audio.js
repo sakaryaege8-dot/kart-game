@@ -15,7 +15,7 @@ export function createAudio() {
   } catch (e) { /* varsayılanlar */ }
   const save = () => { try { localStorage.setItem(AUDIO_KEY, JSON.stringify(prefs)); } catch (e) { /* yoksay */ } };
 
-  let ctx = null, master, noiseBuf, engines, screech, jet, fuse, lastGas = false;
+  let ctx = null, master, noiseBuf, engines, screech, jet, fuse, lavaLow, lavaHiss, lastGas = false;
 
   // motor sesi: hafif aralı iki testere dişi (koro) + yarım frekansta alt ses, yumuşak doyurmadan (sıcaklık)
   // ve gazla açılan rezonanslı süzgeçten geçer; yanında devirle yükselen emme hışırtısı. Eski ses kare dalgayla cızırtılıydı.
@@ -133,6 +133,8 @@ export function createAudio() {
         screech = noiseLoop('bandpass', 1900, 7);
         jet = noiseLoop('lowpass', 900, 1);
         fuse = noiseLoop('bandpass', 5200, 1.4);        // Bomba Parkı: elindeki bombanın fitili
+        lavaLow = noiseLoop('lowpass', 130, 0.9);       // Kaçış: arkadan gelen lavın gürlemesi
+        lavaHiss = noiseLoop('bandpass', 1800, 0.9);    // ve çıtırtısı
       }
       ctx.resume();
     },
@@ -267,6 +269,45 @@ export function createAudio() {
       if (i % 4 === 0) tone(hz(C.bass[bar]), 0.24, { type: 'triangle', vol: 0.11 });   // oom
       if (i % 4 === 2) for (const n of C.chord[bar]) tone(hz(n), 0.1, { type: 'square', vol: 0.018 });   // pa
       if (tension > 0.5 && i % 2 === 1) burst(0.04, 7000, { vol: 0.03 * tension, type: 'highpass' });     // zil
+    },
+    /* ---------- Kaçış ---------- */
+    // arkadaki lav: level 0 (uzak / sessiz) … 1 (dibinde); gürleme ve çıtırtı yaklaştıkça yükselir
+    setLava(level) {
+      if (!lavaLow) return;
+      smooth(lavaLow.gain.gain, level > 0 ? 0.08 + level * 0.5 : 0, 0.1);
+      smooth(lavaLow.filter.frequency, 90 + level * 220, 0.1);
+      smooth(lavaHiss.gain.gain, level > 0 ? level * level * 0.11 : 0, 0.1);
+      lavaHiss.filter.frequency.value = 1300 + Math.random() * 1500;
+    },
+    // engel darbesi: varil tok bir tahta "küt", sarkaç demir çanı gibi çınlar. near: 0 … 1
+    smash(kind, near) {
+      if (!ctx || near <= 0) return;
+      if (kind === 'barrel') {
+        tone(150, 0.3, { type: 'sine', vol: 0.45 * near, to: 60 });
+        burst(0.22, 900, { vol: 0.4 * near, to: 160 });
+        tone(330, 0.12, { type: 'triangle', vol: 0.12 * near, to: 220, delay: 0.02 });
+      } else {
+        tone(90, 0.35, { type: 'sine', vol: 0.4 * near, to: 40 });
+        burst(0.1, 3000, { vol: 0.3 * near, to: 1200, type: 'bandpass', q: 2 });
+        for (const [f, d] of [[523, 1.2], [791, 0.9], [1187, 0.6]]) wobble(f, d, { type: 'triangle', vol: 0.07 * near, to: f * 0.99, depth: 0.006, rate: 7 });
+      }
+    },
+    // lava düşüş: cızırtı ve fokurdama
+    sizzle(near) {
+      if (!ctx || near <= 0) return;
+      burst(1.3, 4500, { vol: 0.35 * near, to: 1800, type: 'highpass' });
+      burst(0.5, 400, { vol: 0.3 * near, to: 90 });
+      for (let i = 0; i < 6; i++) tone(180 + Math.random() * 220, 0.09, { type: 'sine', vol: 0.12 * near, to: 90, delay: 0.1 + i * 0.12 + Math.random() * 0.05 });
+    },
+    // kovalamaca ritmi (16 adımlık döngü): davul, zil ve alçak bas; tension 0 (lav uzak) … 1 (dibinde)
+    chase(step, tension) {
+      if (!ctx) return;
+      const i = step % 16, bass = [73.4, 73.4, 87.3, 73.4, 98, 73.4, 110, 98][Math.floor(i / 2)];
+      if (i % 4 === 0) { tone(70, 0.2, { type: 'sine', vol: 0.22, to: 40 }); burst(0.06, 300, { vol: 0.12, to: 80 }); }
+      if (i % 8 === 4) burst(0.12, 1800, { vol: 0.1 + tension * 0.06, to: 900, type: 'bandpass', q: 0.8 });
+      burst(0.03, 7500, { vol: (i % 2 ? 0.02 : 0.035) + tension * 0.03, type: 'highpass' });
+      if (i % 2 === 0) tone(bass, 0.16, { type: 'sawtooth', vol: 0.045 + tension * 0.03, to: bass });
+      if (tension > 0.55 && i % 4 === 2) tone(bass * 4, 0.08, { type: 'square', vol: 0.03, to: bass * 4 });
     },
     /* ---------- Sumo ---------- */
     // çarpışma: tok "güm"; güç arttıkça kalınlaşır. turbo: üstüne çatırtı, gong gibi tınlayan çınlama ve rüzgar
