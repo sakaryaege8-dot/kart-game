@@ -100,6 +100,13 @@ export function createAudio() {
   const NOTE = { C: -9, D: -7, E: -5, F: -4, G: -2, A: 0, B: 2 };
   const hz = name => 440 * 2 ** ((NOTE[name[0]] + 12 * (Number(name.slice(-1)) - 4)) / 12);
   // lunapark müziği: oom-pa bas, akorlar ve buhar orgu ezgisi (32 adımlık döngü; null: sus)
+  // Sumo: büyük ve küçük davul (1: tam vuruş), beşli dizide sakin flüt ezgisi (null: sus)
+  const DRUMS = {
+    big: [1, 0, 0, 0, 0.6, 0, 0, 0, 1, 0, 0.6, 0, 0, 0, 0.8, 0],
+    rim: [0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 1, 0, 1],
+    flute: ['D5', null, null, null, 'E5', null, 'G5', null, 'A5', null, null, null, 'G5', null, 'E5', null,
+      'D5', null, null, null, 'B4', null, 'D5', null, 'E5', null, null, null, null, null, null, null],
+  };
   const CARNIVAL = {
     melody: ['E5', null, 'G5', null, 'C6', null, 'B5', 'A5', 'G5', null, 'E5', null, 'D5', null, 'C5', null,
       'F5', null, 'A5', null, 'C6', null, 'B5', 'A5', 'G5', 'A5', 'G5', 'F5', 'E5', null, 'D5', null],
@@ -260,6 +267,66 @@ export function createAudio() {
       if (i % 4 === 0) tone(hz(C.bass[bar]), 0.24, { type: 'triangle', vol: 0.11 });   // oom
       if (i % 4 === 2) for (const n of C.chord[bar]) tone(hz(n), 0.1, { type: 'square', vol: 0.018 });   // pa
       if (tension > 0.5 && i % 2 === 1) burst(0.04, 7000, { vol: 0.03 * tension, type: 'highpass' });     // zil
+    },
+    /* ---------- Sumo ---------- */
+    // çarpışma: tok "güm"; güç arttıkça kalınlaşır. turbo: üstüne çatırtı, gong gibi tınlayan çınlama ve rüzgar
+    ram(power, turbo, near) {
+      if (!ctx || near <= 0) return;
+      const v = clamp(power / 40, 0.2, 1) * near;
+      tone(120, 0.28, { type: 'sine', vol: 0.5 * v, to: 38 });
+      burst(0.2, 1400, { vol: 0.45 * v, to: 140 });
+      tone(240, 0.09, { type: 'triangle', vol: 0.16 * v, to: 120 });
+      if (!turbo) return;
+      burst(0.12, 3800, { vol: 0.35 * v, to: 1800, type: 'bandpass', q: 1.6 });
+      wobble(310, 1.1, { type: 'triangle', vol: 0.12 * v, to: 290, depth: 0.012, rate: 5 });
+      wobble(466, 0.8, { type: 'sine', vol: 0.06 * v, to: 440, depth: 0.01, rate: 7 });
+      burst(0.5, 500, { vol: 0.22 * v, to: 2400, type: 'bandpass', q: 0.8, delay: 0.03 });
+    },
+    // platformdan düşüş: alçalan kayan ıslık (kendi aracında yüksek)
+    fallWhistle(mine) {
+      if (!ctx) return;
+      const v = mine ? 1 : 0.35;
+      wobble(1500, 1.15, { type: 'sine', vol: 0.15 * v, to: 240, depth: 0.03, rate: 9 });
+      burst(1.0, 900, { vol: 0.12 * v, to: 300, type: 'bandpass', q: 0.9 });
+    },
+    // bulutların arasında kayboluş: yumuşak "puf"
+    poof(mine) {
+      if (!ctx) return;
+      const v = mine ? 1 : 0.3;
+      burst(0.7, 700, { vol: 0.3 * v, to: 90 });
+      tone(70, 0.5, { type: 'sine', vol: 0.18 * v, to: 35 });
+    },
+    // halka kopmadan önce taş çatırdar
+    creak() {
+      if (!ctx) return;
+      wobble(150, 0.6, { type: 'sawtooth', vol: 0.05, to: 120, depth: 0.06, rate: 13 });
+      for (let i = 0; i < 4; i++) burst(0.04, 1200 + Math.random() * 1500, { vol: 0.12, type: 'bandpass', q: 4, delay: Math.random() * 0.5 });
+    },
+    // halka kopar: gürleme ve düşen taşların tıkırtısı
+    crumble() {
+      if (!ctx) return;
+      burst(1.4, 380, { vol: 0.32, to: 55 });
+      tone(62, 1.0, { type: 'sine', vol: 0.22, to: 30 });
+      for (let i = 0; i < 8; i++) tone(170 + Math.random() * 140, 0.07, { type: 'triangle', vol: 0.07, to: 90, delay: 0.05 + Math.random() * 0.9 });
+    },
+    // kenardasın: kısa çift uyarı
+    edge() { if (ctx) for (const delay of [0, 0.11]) tone(1480, 0.06, { type: 'square', vol: 0.06, to: 1400, delay }); },
+    // tur başı ve son ikide gong
+    gong(vol = 1) {
+      if (!ctx) return;
+      for (const [f, d] of [[98, 2.6], [196.5, 2], [262, 1.4], [393, 1]]) wobble(f, d, { type: 'sine', vol: 0.14 * vol, to: f * 0.985, depth: 0.004, rate: 3 });
+      burst(0.25, 900, { vol: 0.18 * vol, to: 200 });
+    },
+    // arkadaki davul ritmi ve flüt ezgisi (32 adımlık döngü); tension 0 (kalabalık) … 1 (son iki)
+    drums(step, tension) {
+      if (!ctx) return;
+      const i = step % 32, D = DRUMS;
+      const hit = D.big[i % 16];
+      if (hit) { tone(78, 0.32, { type: 'sine', vol: 0.2 * hit, to: 44 }); burst(0.12, 380, { vol: 0.2 * hit, to: 110 }); }
+      if (D.rim[i % 16]) burst(0.035, 3200, { vol: 0.05 + tension * 0.03, to: 2400, type: 'bandpass', q: 3 });
+      if (tension > 0.45 && i % 2 === 1) tone(150, 0.12, { type: 'sine', vol: 0.06 * tension, to: 95 });       // ara davul sıklaşır
+      const note = D.flute[i];
+      if (note) wobble(hz(note), 0.34, { type: 'sine', vol: 0.045, depth: 0.012, rate: 5.5 });
     },
     /* ---------- İz Arenası ---------- */
     // arkadaki nabız: beat sırayla artar; tension 0 (kalabalık) … 1 (son iki)
