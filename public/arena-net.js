@@ -1,4 +1,4 @@
-// İz Arenası, Bomba Parkı (start.bomb), Sumo (start.sumo) ve Kaçış (start.escape) online oturumu. Bütün araçlar kendi araban kadar "ileride" tahmin edilir (diğerleri son
+// İz Arenası, Bomba Parkı (start.bomb), Sumo (start.sumo), Kaçış (start.escape) ve Boya Meydanı (start.paint) online oturumu. Bütün araçlar kendi araban kadar "ileride" tahmin edilir (diğerleri son
 // tuşlarıyla yürütülür): izler ekranda sunucunun hüküm verdiği yerde görünsün. Kimin elendiğine yalnızca sunucu karar verir.
 // DOM kullanmaz; testlerde Node'da da çalışır.
 import { defaultTuning, encodeInput, decodeInput, angDiff, clamp, goTime, NEUTRAL_INPUT } from '../shared/sim.js';
@@ -6,6 +6,7 @@ import { createArenaFromRoster, moveArena, trailLife, pointLife } from '../share
 import { createBombFromRoster, moveBomb } from '../shared/bomb.js';
 import { createSumoFromRoster, moveSumo } from '../shared/sumo.js';
 import { createEscapeFromRoster, moveEscape } from '../shared/escape.js';
+import { createPaintFromRoster, movePaint } from '../shared/paint.js';
 
 const STEP = 1 / 60;
 const TARGET_MARGIN = 5;      // girdilerimiz sunucunun bu kadar tick önünde varsın
@@ -40,10 +41,12 @@ export function createWatcher(world, mine, onSwitch) {
 
 export function createOnlineArenaSession({ start, rtt, send, onCorrection, onSwitch }) {
   const cfg = defaultTuning();
-  const bomb = !!start.bomb, sumo = !!start.sumo, escape = !!start.escape;
+  const bomb = !!start.bomb, sumo = !!start.sumo, escape = !!start.escape, paint = !!start.paint;
   // Kaçış'ta engeller tohumdan üretilir: sunucunun tohumu kullanılır ki herkes aynı yolu görsün
-  const world = (bomb ? createBombFromRoster : sumo ? createSumoFromRoster : escape ? createEscapeFromRoster : createArenaFromRoster)(start.roster, escape ? start.seed : 1);
-  const move = bomb ? moveBomb : sumo ? moveSumo : escape ? moveEscape : moveArena;
+  const world = (bomb ? createBombFromRoster : sumo ? createSumoFromRoster : escape ? createEscapeFromRoster : paint ? createPaintFromRoster : createArenaFromRoster)(start.roster, escape ? start.seed : 1);
+  const move = bomb ? moveBomb : sumo ? moveSumo : escape ? moveEscape : paint ? movePaint : moveArena;
+  // Boya Meydanı: sunucunun onayladığı karolar; her pakette ekrandaki ızgara buna döner, tahmin üstüne yeniden oynanır
+  const confirmed = paint ? Int8Array.from(world.paint) : null;
   const mine = start.spectate || start.carId === null ? null : world.cars[start.carId];
   const names = new Map(start.roster.filter(r => r.human).map(r => [r.id, r.name]));
   for (const car of world.cars) Object.assign(car, { held: 0, offset: { x: 0, z: 0, heading: 0 }, confirmed: [] });
@@ -57,6 +60,7 @@ export function createOnlineArenaSession({ start, rtt, send, onCorrection, onSwi
   // bir adım ilerlet: kendi araban girdinle, diğerleri son bilinen tuşlarıyla
   function advance(t, events) {
     const inputOf = car => car === mine ? decodeInput(history.get(t) ?? bits) : car.held ? decodeInput(car.held) : NEUTRAL_INPUT;
+    if (paint) world.changed = [];          // yalnızca sunucu paketi için tutulur, istemcide birikmesin
     move(world, inputOf, STEP, cfg, events);
   }
 
@@ -114,12 +118,28 @@ export function createOnlineArenaSession({ start, rtt, send, onCorrection, onSwi
       Object.assign(car, { held: data.i, out: data.o, kx, kz, hitWait, best });
     });
   }
+  // Boya Meydanı: araçlar, güçler ve kutular sunucudan; karolar onaylı kopyaya işlenip ekrandakine yazılır
+  function applyPaint(snap) {
+    Object.assign(world, { time: snap.time, over: snap.over, winner: snap.winner, boxes: snap.pa.bx, nextBox: snap.pa.next });
+    world.cars.forEach((car, i) => {
+      const data = snap.cars[i], [power, wide, wasUse] = data.x;
+      Object.assign(car.kart, data.k);
+      Object.assign(car, { held: data.i, out: data.o, power, wide, wasUse });
+    });
+    if (snap.full) confirmed.fill(-1);
+    const cells = snap.pa.cells;
+    for (let j = 0; j < cells.length; j += 2) confirmed[cells[j]] = cells[j + 1];
+    world.paint.set(confirmed);
+    world.counts.fill(0);
+    for (const owner of confirmed) if (owner >= 0) world.counts[owner]++;
+    world.paintSeq++;
+  }
   // sunucu durumuna dön, aradaki tickleri yeniden oynat, farkı yumuşat
   function reconcile(snap) {
     const old = world.cars.map(c => ({ x: c.kart.x, z: c.kart.z, heading: c.kart.heading, moveDir: c.kart.moveDir }));
     const first = !latest;
     latest = snap;
-    if (bomb) applyBomb(snap); else if (sumo) applySumo(snap); else if (escape) applyEscape(snap); else applyTrails(snap);
+    if (bomb) applyBomb(snap); else if (sumo) applySumo(snap); else if (escape) applyEscape(snap); else if (paint) applyPaint(snap); else applyTrails(snap);
     if (tick < snap.t) tick = snap.t;
     else for (let t = snap.t + 1; t <= tick; t++) advance(t, []);
     stats.snaps++;

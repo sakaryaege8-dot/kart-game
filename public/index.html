@@ -92,6 +92,15 @@
     -webkit-mask: radial-gradient(closest-side, transparent calc(100% - 17px), #000 calc(100% - 16px)); mask: radial-gradient(closest-side, transparent calc(100% - 17px), #000 calc(100% - 16px)); }
   #bar.ready { --color: #f2a900; }
   body.escape #bar, body.escape #barLbl { display: none; }   /* Kaçış'ta turbo yok */
+  body.paint #bar, body.paint #barLbl { display: none; }     /* Boya Meydanı'nda turbo yok */
+  #paintBar { display: none; position: fixed; top: 12px; left: 50%; transform: translateX(-50%); width: min(520px, 46vw); height: 20px; border: 3px solid var(--ink); border-radius: 12px; background: #efe6d4; overflow: hidden; pointer-events: none; box-shadow: 0 3px 0 var(--ink); }
+  body.paint.ingame #paintBar { display: flex; }
+  #paintBar i { height: 100%; flex: none; transition: width .25s; border-right: 2px solid rgba(27,31,58,.35); }
+  #paintBar i.me { box-shadow: inset 0 0 0 3px #fff; }
+  #paintBar.hurry { animation: paintHurry .5s ease-in-out infinite alternate; }
+  @keyframes paintHurry { to { transform: translateX(-50%) scale(1.05); border-color: #ff5ac8; } }
+  body.paint #status { top: calc(9% + 18px); }
+  #arenaScore .pct { font-size: 12px; min-width: 32px; text-align: right; font-variant-numeric: tabular-nums; }
   #bar.filling { --empty: #b9e0ff; }
   #bar.active { --color: var(--orange); animation: pulse .25s infinite alternate; }
   #mark { position: absolute; inset: 0; transform: rotate(calc(225deg + var(--sweep) / 2)); }
@@ -361,6 +370,7 @@
   </div>
 </div>
 
+<div id="paintBar"></div>
 <div id="status"></div>
 <div id="countdown"></div>
 
@@ -415,7 +425,7 @@
         </div>
       </div>
       <div class="solo">
-        <div class="soloBtns"><button id="soloBtn">Tek başına antrenman</button><button id="arenaBtn">İz Arenası (deneme)</button><button id="bombBtn">Bomba Parkı (deneme)</button><button id="sumoBtn">Sumo (deneme)</button><button id="escapeBtn">Kaçış (deneme)</button></div>
+        <div class="soloBtns"><button id="soloBtn">Tek başına antrenman</button><button id="arenaBtn">İz Arenası (deneme)</button><button id="bombBtn">Bomba Parkı (deneme)</button><button id="sumoBtn">Sumo (deneme)</button><button id="escapeBtn">Kaçış (deneme)</button><button id="paintBtn">Boya Meydanı (deneme)</button></div>
         <label class="opt"><input type="checkbox" id="soloItemsBox" checked> Tek başına modda eşyalar açık</label>
       </div>
     </div>
@@ -437,7 +447,7 @@
         <div class="vehicles" role="group" aria-label="Araç seçimi"></div>
         <h2>Yarış tipi</h2>
         <div id="formats" role="group" aria-label="Yarış tipi">
-          <button type="button" data-format="1">Tek yarış</button><button type="button" data-format="3">3 yarış</button><button type="button" data-format="5">5 yarış</button><button type="button" data-format="7">7 yarış</button><button type="button" data-format="ko">Eleme</button><button type="button" data-format="arena">İz Arenası</button><button type="button" data-format="bomb">Bomba Parkı</button><button type="button" data-format="sumo">Sumo</button><button type="button" data-format="escape">Kaçış</button>
+          <button type="button" data-format="1">Tek yarış</button><button type="button" data-format="3">3 yarış</button><button type="button" data-format="5">5 yarış</button><button type="button" data-format="7">7 yarış</button><button type="button" data-format="ko">Eleme</button><button type="button" data-format="arena">İz Arenası</button><button type="button" data-format="bomb">Bomba Parkı</button><button type="button" data-format="sumo">Sumo</button><button type="button" data-format="escape">Kaçış</button><button type="button" data-format="paint">Boya Meydanı</button>
         </div>
         <h2>Harita <small id="mapNote" hidden>rastgele ve tekrarsız gelir</small></h2>
         <div class="maps" role="group" aria-label="Harita seçimi"></div>

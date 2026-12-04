@@ -107,6 +107,13 @@ export function createAudio() {
     flute: ['D5', null, null, null, 'E5', null, 'G5', null, 'A5', null, null, null, 'G5', null, 'E5', null,
       'D5', null, null, null, 'B4', null, 'D5', null, 'E5', null, null, null, null, null, null, null],
   };
+  // Boya Meydanı: neşeli ksilofon ezgisi (majör beşli dizi)
+  const ATELIER = {
+    melody: ['C5', null, 'E5', 'G5', 'A5', null, 'G5', null, 'E5', null, 'D5', 'E5', 'C5', null, null, null,
+      'D5', null, 'F5', 'A5', 'C6', null, 'A5', null, 'G5', 'A5', 'G5', 'E5', 'D5', null, null, null],
+    bass: ['C3', 'C3', 'A2', 'A2', 'F2', 'F2', 'G2', 'G2'],
+    chord: [['E4', 'G4', 'C5'], ['E4', 'G4', 'C5'], ['E4', 'A4', 'C5'], ['E4', 'A4', 'C5'], ['F4', 'A4', 'C5'], ['F4', 'A4', 'C5'], ['G4', 'B4', 'D5'], ['G4', 'B4', 'D5']],
+  };
   const CARNIVAL = {
     melody: ['E5', null, 'G5', null, 'C6', null, 'B5', 'A5', 'G5', null, 'E5', null, 'D5', null, 'C5', null,
       'F5', null, 'A5', null, 'C6', null, 'B5', 'A5', 'G5', 'A5', 'G5', 'F5', 'E5', null, 'D5', null],
@@ -368,6 +375,52 @@ export function createAudio() {
       if (tension > 0.45 && i % 2 === 1) tone(150, 0.12, { type: 'sine', vol: 0.06 * tension, to: 95 });       // ara davul sıklaşır
       const note = D.flute[i];
       if (note) wobble(hz(note), 0.34, { type: 'sine', vol: 0.045, depth: 0.012, rate: 5.5 });
+    },
+    /* ---------- Boya Meydanı ---------- */
+    // kendi karonu boyayınca yumuşak "plop"; stolen: rakipten alınan karo biraz daha parlak çınlar. step: ezgiye bağlı perde
+    plop(stolen, step) {
+      if (!ctx) return;
+      const f = [523, 587, 659, 784, 880][step % 5] * (stolen ? 1.5 : 1);
+      tone(f, 0.07, { type: 'sine', vol: stolen ? 0.07 : 0.05, to: f * 0.7 });
+      if (stolen) burst(0.04, 2600, { vol: 0.04, to: 1600, type: 'bandpass', q: 2 });
+    },
+    // birisi senin karonu aldı: alçak, kısa "fışş"
+    lost() { if (ctx) { burst(0.09, 900, { vol: 0.06, to: 300, type: 'bandpass', q: 1.2 }); tone(220, 0.08, { type: 'triangle', vol: 0.035, to: 150 }); } },
+    // güçler: geniş fırça hışırtısı, boya bombası şapırtısı, kova fırlatma + yere çarpma. near: 0 … 1
+    paintPower(kind, near) {
+      if (!ctx || near <= 0) return;
+      if (kind === 'wide') {
+        burst(0.45, 1200, { vol: 0.25 * near, to: 4200, type: 'bandpass', q: 1.5 });
+        tone(300, 0.35, { type: 'triangle', vol: 0.1 * near, to: 900 });
+      } else if (kind === 'bomb') {
+        tone(110, 0.4, { type: 'sine', vol: 0.5 * near, to: 45 });
+        burst(0.5, 1400, { vol: 0.45 * near, to: 150 });
+        for (let i = 0; i < 7; i++) tone(300 + Math.random() * 500, 0.08, { type: 'sine', vol: 0.1 * near, to: 140, delay: 0.08 + i * 0.06 });
+      } else {
+        burst(0.3, 800, { vol: 0.18 * near, to: 3000, type: 'bandpass', q: 1 });            // fırlatma
+        tone(160, 0.3, { type: 'sine', vol: 0.35 * near, to: 60, delay: 0.25 });             // yere çarpma
+        burst(0.35, 1100, { vol: 0.35 * near, to: 180, delay: 0.25 });
+      }
+    },
+    // son 10 saniye: her saniye bir tık, son üçte daha tiz ve çift
+    countTick(rest) {
+      if (!ctx) return;
+      const f = rest <= 3 ? 1320 : 880;
+      tone(f, 0.08, { type: 'square', vol: 0.09, to: f });
+      if (rest <= 3) tone(f, 0.08, { type: 'square', vol: 0.07, to: f, delay: 0.12 });
+    },
+    // süre bitti: düdük
+    whistle() { if (ctx) wobble(1900, 0.7, { type: 'sine', vol: 0.18, to: 1850, depth: 0.03, rate: 28 }); },
+    // atölye müziği (32 adımlık döngü): ksilofon ezgisi, ukulele akoru, hafif bas; tension 0 … 1 (son saniyeler)
+    atelier(step, tension) {
+      if (!ctx) return;
+      const i = step % 32, A = ATELIER, note = A.melody[i];
+      if (note) { const f = hz(note); tone(f, 0.16, { type: 'sine', vol: 0.06 }); tone(f * 4, 0.05, { type: 'sine', vol: 0.012 }); }
+      const bar = Math.floor(i / 4);
+      if (i % 4 === 0) tone(hz(A.bass[bar]), 0.22, { type: 'triangle', vol: 0.1 });
+      if (i % 4 === 2) A.chord[bar].forEach((n, k) => tone(hz(n), 0.12, { type: 'triangle', vol: 0.03, delay: k * 0.015 }));
+      if (i % 2 === 1) burst(0.03, 6500, { vol: 0.02 + tension * 0.04, type: 'highpass' });
+      if (tension > 0.5 && i % 4 === 0) burst(0.06, 250, { vol: 0.12 * tension, to: 90 });
     },
     /* ---------- İz Arenası ---------- */
     // arkadaki nabız: beat sırayla artar; tension 0 (kalabalık) … 1 (son iki)

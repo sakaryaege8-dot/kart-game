@@ -1,5 +1,9 @@
 // Harita temalarının renkleri. Yalnızca görünüm.
 export const THEMES = {
+  paint: {                                                 // Boya Meydanı: ressam atölyesi (zemini karolar kendisi çizer)
+    sky: { top: 0xfff6e8, mid: 0xfff0dc, low: 0xfff2e0, cloud: null },
+    ground: ['#c98d55', '#c1854d'], bounce: 0xd9a066, sun: 0xfff0d8, ambient: 0xfff4e6,
+  },
   bomb: {                                                  // Bomba Parkı: akşamüstü lunapark (ışıklar parlasın diye loş)
     sky: { top: 0x24184f, mid: 0xa8457f, low: 0xffa36b, cloud: 0xd884a4 },
     ground: ['#3f8746', '#3a7f42'], bounce: 0x5a3f80, sun: 0xffb48a, ambient: 0xb4a4e6,
