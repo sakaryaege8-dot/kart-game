@@ -246,6 +246,10 @@
   .join input { text-transform: uppercase; letter-spacing: .2em; }
   .sep { border-top: 2px dashed var(--line); margin: 12px 0 2px; }
   .opt { display: block; margin-top: 8px; font-size: 14px; }
+  #graphicsSel { font: inherit; padding: 3px 8px; border: 2px solid var(--ink); border-radius: 9px; background: #fff; color: var(--ink); }
+  #gpuNote { margin-top: 6px; padding: 6px 12px; border: 2px solid var(--ink); border-radius: 12px; background: #fff1c9; font-size: 13px; font-weight: 600; line-height: 1.4; text-align: left; }
+  #gpuNote summary { cursor: pointer; }
+  #gpuNote p { margin: 6px 0 2px; font-weight: 500; }
   #menuError { min-height: 18px; margin-top: 6px; font-size: 14px; font-weight: 600; color: var(--red); }
   .maps { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; margin: 0 0 8px; }
   .box button.map { padding: 6px 2px; font-size: 13px; }
@@ -427,6 +431,9 @@
       <div class="solo">
         <div class="soloBtns"><button id="soloBtn">Tek başına antrenman</button><button id="arenaBtn">İz Arenası (deneme)</button><button id="bombBtn">Bomba Parkı (deneme)</button><button id="sumoBtn">Sumo (deneme)</button><button id="escapeBtn">Kaçış (deneme)</button><button id="paintBtn">Boya Meydanı (deneme)</button><button id="goldBtn">Altın Avı (deneme)</button></div>
         <label class="opt"><input type="checkbox" id="soloItemsBox" checked> Tek başına modda eşyalar açık</label>
+        <label class="opt">Grafik <select id="graphicsSel"><option value="auto">Otomatik</option><option value="high">Yüksek</option><option value="medium">Orta</option><option value="low">Düşük</option><option value="lowest">En düşük</option></select></label>
+        <details id="gpuNote" hidden><summary>Oyun dahili ekran kartında çalışıyor, FPS düşük olabilir</summary>
+          <p>Kullanılan kart: <b id="gpuName"></b>. Bilgisayarında ayrıca NVIDIA ya da AMD kart varsa: Windows <b>Ayarlar → Sistem → Ekran → Grafik</b>, listeden tarayıcını seç (yoksa ekle), <b>Yüksek performans</b> yap. Sonra tarayıcıyı tamamen kapatıp aç.</p></details>
       </div>
     </div>
     <div id="menuError" role="alert"></div>

@@ -28,7 +28,7 @@ import { buildGoldMine } from './gold-world.js';
 import { TRAIL } from '/shared/arena.js';
 
 export function createRenderer(canvas, initialTrack) {
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });   // iki kartlı dizüstünde güçlü kart istenir (Windows yine de dahiliyi verebilir)
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -254,12 +254,30 @@ function disposeLevel() {
     if (o.isInstancedMesh) o.dispose();
   });
 }
+// grafik kademesi (quality.js): 3 yüksek, 2 orta (manzara gölgesiz), 1 düşük (biraz bulanık), 0 en düşük (bulanık, hiç gölge yok).
+let quality = 3;
+function applyCasters() {
+  level.traverse(o => {
+    if (o.userData.casts === undefined) o.userData.casts = o.castShadow;
+    o.castShadow = o.userData.casts && quality >= 3;
+  });
+}
+function setQuality(tier) {
+  quality = tier;
+  const one = Math.min(devicePixelRatio, 1);
+  renderer.setPixelRatio([one * 0.6, one * 0.75, one, Math.min(devicePixelRatio, 2)][tier]);
+  sun.castShadow = tier > 0;
+  const size = tier >= 3 ? 2048 : 1024;
+  if (sun.shadow.mapSize.x !== size) { sun.shadow.mapSize.set(size, size); sun.shadow.map?.dispose(); sun.shadow.map = null; }
+  applyCasters();
+}
 function setTrack(next) {
   if (next === track) return;
   if (level) disposeLevel();
   track = next;
   level = new THREE.Group(); scene.add(level);
   buildLevel();
+  applyCasters();
 }
 setTrack(initialTrack);
 
@@ -564,7 +582,8 @@ addEventListener('resize', resize);
 resize();
 
 return {
-  setTrack, setCars, snapshot, render,
+  setTrack, setCars, snapshot, render, setQuality,
+  renderer, scene,                                 // ölçüm ve hata ayıklama için
   // ağ düzeltmesi: önceki kare konumunu da aynı miktarda kaydır
   shiftPrevious(carId, dx, dz, dh, dm) {
     const v = views.get(carId);

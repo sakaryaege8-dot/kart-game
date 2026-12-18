@@ -3,7 +3,7 @@
 // Çevre: gün batımında gök tapınağı — yüzen fenerler, meşaleli sütunlar, şelaleli adalar, asma köprüler, köşkler, dağlar, kuşlar, uçuşan yapraklar.
 import * as THREE from 'three';
 import { SUMO, RINGS, dropAt } from '/shared/sumo.js';
-import { toon, addOutline } from './toon.js';
+import { toon, addOutline, mergeStatic } from './toon.js';
 
 const R = SUMO.radius, W = SUMO.ring, CORE = SUMO.minRadius, TAU = Math.PI * 2;
 const THICK = 2.6;                                    // taş dilimlerin kalınlığı
@@ -112,7 +112,12 @@ function buildRings(level, topTex) {
         delay: rnd() * 0.18, spin: 0.8 + rnd() * 1.4, drift: 2 + rnd() * 4, falling: false,
       });
     }
-    rings.push({ at: dropAt(j), mat, pieces });
+    // halka bütünken tek parça çizilir; dilimler yalnızca titrerken ve düşerken görünür (yüzlerce çizim yerine birkaç)
+    const whole = mergeStatic(pieces.map(p => p.mesh));
+    whole.receiveShadow = true;
+    level.add(whole);
+    for (const p of pieces) p.mesh.visible = false;
+    rings.push({ at: dropAt(j), mat, pieces, whole, gone: false });
   }
   return rings;
 }
@@ -403,13 +408,15 @@ function buildPetals(level) {
 // aşağıda gün batımı renginde bulut denizi
 function buildClouds(level) {
   const rnd = seeded(3), mats = [toon(0xffd6c4), toon(0xf2c0d8), toon(0xffe6cf)];
+  const groups = mats.map(() => []);
   for (let i = 0; i < 110; i++) {
     const a = rnd() * TAU, r = 10 + rnd() * 460;
     const puff = new THREE.Mesh(new THREE.SphereGeometry(10 + rnd() * 22, 10, 8), mats[i % mats.length]);
     puff.position.set(Math.sin(a) * r, -62 - rnd() * 30, Math.cos(a) * r);
     puff.scale.y = 0.42;
-    level.add(puff);
+    groups[i % mats.length].push(puff);
   }
+  for (const g of groups) level.add(mergeStatic(g));      // kıpırdamazlar: 110 yerine 3 çizim
 }
 
 export function buildSumoRing(level) {
@@ -429,6 +436,15 @@ export function buildSumoRing(level) {
       for (const ring of rings) {
         const warn = time >= ring.at - WARN && time < ring.at;
         ring.mat.emissive.setRGB(warn ? 0.55 * pulse : 0, 0, 0);
+        const intact = time < ring.at - WARN, over = time > ring.at + 3;
+        if (ring.whole.visible !== intact || ring.gone !== over) {
+          ring.whole.visible = intact; ring.gone = over;
+          for (const p of ring.pieces) {
+            p.mesh.visible = !intact && !over; p.falling = false;
+            p.mesh.position.set(p.x, 0, p.z); p.mesh.quaternion.identity();
+          }
+        }
+        if (intact || over) continue;
         for (const p of ring.pieces) {
           const d = time - ring.at - p.delay;
           if (d < 0) {

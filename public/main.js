@@ -8,6 +8,7 @@ import {
 import { ARENA, createArena, resetArena, stepArena, createArenaTrack, createMatch, scoreRound, nextRound, matchTable, trailGap, radiusAt, POWERS } from '/shared/arena.js';
 import { createAudio, isStalled } from './audio.js';
 import { createRenderer } from './render.js';
+import { createQuality, gpuName, isWeakGpu } from './quality.js';
 import { createOnlineSession, createSpectatorSession } from './net.js';
 import { BOMB, PARK, armsAt, bombOf, createBomb, resetBomb, stepBomb, createBombTrack } from '/shared/bomb.js';
 import { SUMO, radiusAt as sumoRadiusAt, standing as sumoStanding, createSumo, resetSumo, stepSumo, createSumoTrack } from '/shared/sumo.js';
@@ -36,6 +37,12 @@ let myMap = cleanMap(store.get('kartProto.map'));   // menüde seçilen harita
 let track = trackFor(myMap);                        // şu an ekranda olan harita
 const audio = createAudio();
 const view = createRenderer(el('c'), track);
+const gpu = gpuName(view.renderer.getContext()), weakGpu = isWeakGpu(gpu);
+const quality = createQuality({ apply: view.setQuality, weak: weakGpu, choice: store.get('kartProto.graphics') || 'auto' });
+el('graphicsSel').value = quality.mode;
+el('graphicsSel').addEventListener('change', e => { quality.choose(e.target.value); store.set('kartProto.graphics', quality.mode); e.target.blur(); });
+el('gpuNote').hidden = !weakGpu;
+setText(el('gpuName'), gpu);
 // görünümü ve küçük haritayı verilen haritaya geçirir (ardından yeni oturum kurulmalı)
 function useMap(id) {
   const next = trackFor(cleanMap(id));
@@ -174,6 +181,7 @@ function useSession(next) {
   session = next;
   audio.setFuse(0);                                  // önceki turdan kalan fitil cızırtısı susar
   view.setCars(session.world.cars, session.me.id);
+  quality.rest();
   const type = session.me.kart.vehicle;
   record = next.arena ? null : loadRecord(type);
   document.body.classList.toggle('arena', !!next.arena);
@@ -2046,6 +2054,7 @@ function drawMinimap() {
 /* ===================== oyun döngüsü ===================== */
 let last = performance.now();
 function frame(now) {
+  if (screen === 'game') quality.frame((now - last) / 1000);
   const dt = Math.min(0.1, Math.max(0, (now - last) / 1000));
   last = now;
   const input = readInput();

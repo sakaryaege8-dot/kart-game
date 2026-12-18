@@ -27,6 +27,34 @@ export function addOutline(mesh, thickness = 0.045) {
   return mesh;
 }
 
+// kıpırdamayan parçaları tek çizimde toplar: aynı malzemeyi (ya da aynı malzeme dizisini) paylaşan meshler → tek mesh.
+// Köşe verisi (konum, normal, uv) parçanın yerine taşınır; dizili malzemede gruplar malzemeye göre ardışık olur.
+export function mergeStatic(meshes) {
+  const material = meshes[0].material, slots = Array.isArray(material) ? material.length : 1;
+  const out = { position: [], normal: [], uv: [] }, groups = [];
+  const parts = meshes.map(mesh => {
+    mesh.updateMatrix();
+    const geo = mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry.clone();
+    return geo.applyMatrix4(mesh.matrix);
+  });
+  for (let m = 0; m < slots; m++) {
+    const start = out.position.length / 3;
+    for (const geo of parts) {
+      const ranges = slots > 1 ? geo.groups.filter(g => g.materialIndex === m) : [{ start: 0, count: geo.attributes.position.count }];
+      for (const r of ranges) for (const [name, size] of [['position', 3], ['normal', 3], ['uv', 2]]) {
+        const a = geo.attributes[name].array;
+        for (let i = r.start * size; i < (r.start + r.count) * size; i++) out[name].push(a[i]);
+      }
+    }
+    groups.push([start, out.position.length / 3 - start, m]);
+  }
+  for (const geo of parts) geo.dispose();
+  const merged = new THREE.BufferGeometry();
+  for (const [name, size] of [['position', 3], ['normal', 3], ['uv', 2]]) merged.setAttribute(name, new THREE.Float32BufferAttribute(out[name], size));
+  if (slots > 1) for (const g of groups) merged.addGroup(...g);
+  return new THREE.Mesh(merged, material);
+}
+
 // çok parçalı bir modeli tek renkli-köşe geometrisine ve tek dış çizgiye indirir (araç başına az çizim çağrısı)
 export function bake(meshes, thickness = 0.045) {
   const body = { position: [], normal: [], color: [] }, shell = { position: [] };
