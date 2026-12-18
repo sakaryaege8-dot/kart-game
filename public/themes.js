@@ -1,5 +1,9 @@
 // Harita temalarının renkleri. Yalnızca görünüm.
 export const THEMES = {
+  gold: {                                                  // Altın Avı: maden ocağı (loş, fenerli)
+    sky: { top: 0x1c1410, mid: 0x3a2a20, low: 0x5a4030, cloud: null },
+    ground: ['#4a3a30', '#45362c'], bounce: 0x8a5a30, sun: 0xffd9a0, ambient: 0xffe2c0,
+  },
   paint: {                                                 // Boya Meydanı: ressam atölyesi (zemini karolar kendisi çizer)
     sky: { top: 0xfff6e8, mid: 0xfff0dc, low: 0xfff2e0, cloud: null },
     ground: ['#c98d55', '#c1854d'], bounce: 0xd9a066, sun: 0xfff0d8, ambient: 0xfff4e6,

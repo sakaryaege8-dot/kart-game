@@ -1,4 +1,4 @@
-// İz Arenası, Bomba Parkı (start.bomb), Sumo (start.sumo), Kaçış (start.escape) ve Boya Meydanı (start.paint) online oturumu. Bütün araçlar kendi araban kadar "ileride" tahmin edilir (diğerleri son
+// İz Arenası, Bomba Parkı (start.bomb), Sumo (start.sumo), Kaçış (start.escape), Boya Meydanı (start.paint) ve Altın Avı (start.gold) online oturumu. Bütün araçlar kendi araban kadar "ileride" tahmin edilir (diğerleri son
 // tuşlarıyla yürütülür): izler ekranda sunucunun hüküm verdiği yerde görünsün. Kimin elendiğine yalnızca sunucu karar verir.
 // DOM kullanmaz; testlerde Node'da da çalışır.
 import { defaultTuning, encodeInput, decodeInput, angDiff, clamp, goTime, NEUTRAL_INPUT } from '../shared/sim.js';
@@ -7,6 +7,7 @@ import { createBombFromRoster, moveBomb } from '../shared/bomb.js';
 import { createSumoFromRoster, moveSumo } from '../shared/sumo.js';
 import { createEscapeFromRoster, moveEscape } from '../shared/escape.js';
 import { createPaintFromRoster, movePaint } from '../shared/paint.js';
+import { GOLD, createGoldFromRoster, moveGold } from '../shared/gold.js';
 
 const STEP = 1 / 60;
 const TARGET_MARGIN = 5;      // girdilerimiz sunucunun bu kadar tick önünde varsın
@@ -15,7 +16,7 @@ const SNAP_DISTANCE = 6;      // bundan büyük düzeltme yumuşatılmaz
 const WATCH_DELAY = 1.4;      // elenince kamera bu kadar sonra sağ kalan bir araca geçer
 export const RESULT_DELAY = 2.2;
 // hükmü sunucunun verdiği olaylar: yalnızca paketten gelir, tahminden gelmez
-const SERVER_EVENTS = ['out', 'arenaOver', 'box', 'power', 'shield', 'boom', 'pass', 'bombNew', 'blasted', 'tunnelIn', 'tunnelOut', 'boing', 'ram', 'drop', 'smash'];  // tur bitince kazanan yazısı bu kadar görünür, sonra puan tablosu açılır
+const SERVER_EVENTS = ['out', 'arenaOver', 'box', 'power', 'shield', 'boom', 'pass', 'bombNew', 'blasted', 'tunnelIn', 'tunnelOut', 'boing', 'ram', 'drop', 'smash', 'coin', 'rob', 'bank', 'rain'];  // tur bitince kazanan yazısı bu kadar görünür, sonra puan tablosu açılır
 
 // elenen (ya da arabası olmayan) oyuncunun izlediği araç. mine: kendi araban ya da null
 export function createWatcher(world, mine, onSwitch) {
@@ -41,10 +42,10 @@ export function createWatcher(world, mine, onSwitch) {
 
 export function createOnlineArenaSession({ start, rtt, send, onCorrection, onSwitch }) {
   const cfg = defaultTuning();
-  const bomb = !!start.bomb, sumo = !!start.sumo, escape = !!start.escape, paint = !!start.paint;
-  // Kaçış'ta engeller tohumdan üretilir: sunucunun tohumu kullanılır ki herkes aynı yolu görsün
-  const world = (bomb ? createBombFromRoster : sumo ? createSumoFromRoster : escape ? createEscapeFromRoster : paint ? createPaintFromRoster : createArenaFromRoster)(start.roster, escape ? start.seed : 1);
-  const move = bomb ? moveBomb : sumo ? moveSumo : escape ? moveEscape : paint ? movePaint : moveArena;
+  const bomb = !!start.bomb, sumo = !!start.sumo, escape = !!start.escape, paint = !!start.paint, gold = !!start.gold;
+  // Kaçış'ta engeller, Altın Avı'nda kasaların yeri tohumdan gelir: sunucunun tohumu kullanılır ki herkes aynısını görsün
+  const world = (bomb ? createBombFromRoster : sumo ? createSumoFromRoster : escape ? createEscapeFromRoster : paint ? createPaintFromRoster : gold ? createGoldFromRoster : createArenaFromRoster)(start.roster, escape || gold ? start.seed : 1);
+  const move = bomb ? moveBomb : sumo ? moveSumo : escape ? moveEscape : paint ? movePaint : gold ? moveGold : moveArena;
   // Boya Meydanı: sunucunun onayladığı karolar; her pakette ekrandaki ızgara buna döner, tahmin üstüne yeniden oynanır
   const confirmed = paint ? Int8Array.from(world.paint) : null;
   const mine = start.spectate || start.carId === null ? null : world.cars[start.carId];
@@ -69,6 +70,7 @@ export function createOnlineArenaSession({ start, rtt, send, onCorrection, onSwi
     if (mine) { history.set(tick, input); send([start.raceId, tick, input]); }
     const found = [];
     advance(tick, found);
+    if (gold && mine && !world.over) hideTouched();
     // yalnızca kendi arabanın sürüş olayları tahminden gelir (hükmü sunucunun olanlar paketle gelir)
     for (const e of found) if (mine && e.car === mine.id && e.type !== 'bump' && !SERVER_EVENTS.includes(e.type)) events.push(e);
   }
@@ -134,12 +136,32 @@ export function createOnlineArenaSession({ start, rtt, send, onCorrection, onSwi
     for (const owner of confirmed) if (owner >= 0) world.counts[owner]++;
     world.paintSeq++;
   }
+  // Altın Avı: araçlar, yük ve kasa sunucudan; altınlar numarasıyla eklenir ve çıkarılır
+  function applyGold(snap) {
+    Object.assign(world, { time: snap.time, over: snap.over, winner: snap.winner });
+    world.cars.forEach((car, i) => {
+      const data = snap.cars[i], [carried, banked, guard, kx, kz] = data.x;
+      Object.assign(car.kart, data.k);
+      Object.assign(car, { held: data.i, out: data.o, carried, banked, guard, kx, kz, best: banked });
+    });
+    if (snap.full) world.coins = [];
+    const known = new Set(world.coins.map(c => c.id)), gone = new Set(snap.go.gone);
+    for (const [id, x, z, v, wait] of snap.go.add) if (!known.has(id)) world.coins.push({ id, x, z, v, wait });
+    if (gone.size) world.coins = world.coins.filter(c => !gone.has(c.id));
+  }
+  // kendi aracının değdiği altın hemen gizlenir (kimin aldığına sunucu karar verir; ona yazılmadıysa altın geri görünür)
+  function hideTouched() {
+    const k = mine.kart;
+    for (const c of world.coins) {
+      if (c.wait <= world.time && !(c.hide > world.time) && !c.hidden && Math.hypot(c.x - k.x, c.z - k.z) < GOLD.reach) { c.hide = world.time + rtt + 0.4; c.hidden = true; }
+    }
+  }
   // sunucu durumuna dön, aradaki tickleri yeniden oynat, farkı yumuşat
   function reconcile(snap) {
     const old = world.cars.map(c => ({ x: c.kart.x, z: c.kart.z, heading: c.kart.heading, moveDir: c.kart.moveDir }));
     const first = !latest;
     latest = snap;
-    if (bomb) applyBomb(snap); else if (sumo) applySumo(snap); else if (escape) applyEscape(snap); else if (paint) applyPaint(snap); else applyTrails(snap);
+    if (bomb) applyBomb(snap); else if (sumo) applySumo(snap); else if (escape) applyEscape(snap); else if (paint) applyPaint(snap); else if (gold) applyGold(snap); else applyTrails(snap);
     if (tick < snap.t) tick = snap.t;
     else for (let t = snap.t + 1; t <= tick; t++) advance(t, []);
     stats.snaps++;

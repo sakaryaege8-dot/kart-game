@@ -13,6 +13,7 @@ import { BOMB, PARK, armsAt, bombOf, createBomb, resetBomb, stepBomb, createBomb
 import { SUMO, radiusAt as sumoRadiusAt, standing as sumoStanding, createSumo, resetSumo, stepSumo, createSumoTrack } from '/shared/sumo.js';
 import { ESCAPE, solidsOf as escapeSolids, hittersOf as escapeHitters, createEscape, resetEscape, stepEscape, createEscapeTrack } from '/shared/escape.js';
 import { PAINT, PAINT_POWERS, PAINT_HALF, shareOf, createPaint, resetPaint, stepPaint, createPaintTrack } from '/shared/paint.js';
+import { GOLD, VAULTS as GOLD_VAULTS, vaultOf, createGold, resetGold, stepGold, createGoldTrack } from '/shared/gold.js';
 import { createOnlineArenaSession, createWatcher, RESULT_DELAY } from './arena-net.js';
 import { vehiclePreviews, kartPictures, mapPreview } from './previews.js';
 
@@ -91,14 +92,14 @@ function createSoloSession(running) {
 }
 
 /* ===================== İz Arenası (tek başına; online oturum arena-net.js içinde) ===================== */
-const arenaTrack = createArenaTrack(), bombTrack = createBombTrack(), sumoTrack = createSumoTrack(), escapeTrack = createEscapeTrack(), paintTrack = createPaintTrack();
-const kindTrack = kind => ({ bomb: bombTrack, sumo: sumoTrack, escape: escapeTrack, paint: paintTrack })[kind] || arenaTrack;
+const arenaTrack = createArenaTrack(), bombTrack = createBombTrack(), sumoTrack = createSumoTrack(), escapeTrack = createEscapeTrack(), paintTrack = createPaintTrack(), goldTrack = createGoldTrack();
+const kindTrack = kind => ({ bomb: bombTrack, sumo: sumoTrack, escape: escapeTrack, paint: paintTrack, gold: goldTrack })[kind] || arenaTrack;
 const ARENA_CARS = 8;
 const NEXT_ROUND_AFTER = 8;         // puan tablosundan bu kadar sonra sıradaki tur kendiliğinden başlar
 // kind: 'trail' (İz Arenası), 'bomb' (Bomba Parkı) ya da 'sumo'; hepsi aynı maç ve izleme düzenini kullanır
 function createArenaSession(kind = 'trail') {
   let seed = 1 + Math.floor(Math.random() * 100000);
-  const [create, reset, step] = kind === 'bomb' ? [createBomb, resetBomb, stepBomb] : kind === 'sumo' ? [createSumo, resetSumo, stepSumo] : kind === 'escape' ? [createEscape, resetEscape, stepEscape] : kind === 'paint' ? [createPaint, resetPaint, stepPaint] : [createArena, resetArena, stepArena];
+  const [create, reset, step] = kind === 'bomb' ? [createBomb, resetBomb, stepBomb] : kind === 'sumo' ? [createSumo, resetSumo, stepSumo] : kind === 'escape' ? [createEscape, resetEscape, stepEscape] : kind === 'paint' ? [createPaint, resetPaint, stepPaint] : kind === 'gold' ? [createGold, resetGold, stepGold] : [createArena, resetArena, stepArena];
   const world = create([{ name: 'Sen', vehicle: myVehicle }], ARENA_CARS, seed);
   const mine = world.cars[0];
   let acc = 0, match = createMatch(world);
@@ -180,9 +181,10 @@ function useSession(next) {
   document.body.classList.toggle('sumo', !!next.world.sumo);
   document.body.classList.toggle('escape', !!next.world.escape);
   document.body.classList.toggle('paint', !!next.world.painting);
+  document.body.classList.toggle('gold', !!next.world.gold);
   lavaGlow.style.opacity = '0';
   audio.setLava(0);                                  // önceki Kaçış turundan kalan gürleme susar
-  setText(el('help'), next.world.bomb ? BOMB_HELP : next.world.sumo ? SUMO_HELP : next.world.escape ? ESCAPE_HELP : next.world.painting ? PAINT_HELP : next.arena ? ARENA_HELP : RACE_HELP);
+  setText(el('help'), next.world.bomb ? BOMB_HELP : next.world.sumo ? SUMO_HELP : next.world.escape ? ESCAPE_HELP : next.world.painting ? PAINT_HELP : next.world.gold ? GOLD_HELP : next.arena ? ARENA_HELP : RACE_HELP);
   // turbo halkasının boyu deponun büyüklüğünü gösterir
   barEl.style.setProperty('--tank', (VEHICLES[type].tank / MAX_TANK).toFixed(3));
   setText(el('vehicleName'), VEHICLES[type].name.toLocaleUpperCase('tr'));
@@ -252,6 +254,7 @@ let helpTimer = 0;
 const HELP_MS = 9000;
 const RACE_HELP = el('help').textContent;
 const BOMB_HELP = `Bombalıysan birine çarp, bomba ona geçer · Süre bitince bomba kimdeyse elenir · Korku tüneline gir, öbür kapıdan çık · W gaz · S fren · A D / ← → dönüş · Space drift · Shift turbo · R turu yinele · M ses · H panel · Esc menü`;
+const GOLD_HELP = `Altınları topla, kendi rengindeki kasaya götür · Taşıdıkça yavaşlarsın · Hızla çarpan elindekinin yarısını saçar · ${GOLD.time} saniye sonunda kasası en dolu olan kazanır · W gaz · S fren · A D / ← → dönüş · Space drift · Shift turbo · R turu yinele · M ses · H panel · Esc menü`;
 const PAINT_HELP = `Karelerin üstünden geçip onları kendi rengine boya · Rakibin karesi de senin olur · ${PAINT.time} saniye sonunda en çok boyayan kazanır · Kutulardan güç al, E ile kullan · Drift ve turbo yok · W gaz · S fren · A D / ← → dönüş · R turu yinele · M ses · H panel · Esc menü`;
 const ESCAPE_HELP = 'Arkandan lav geliyor: hep ileri! · Engellere çarpma, yavaşlarsın · Lav yakalarsa elenirsin · Drift ve turbo yok · W gaz · S fren · A D / ← → dönüş · R turu yinele · M ses · H panel · Esc menü';
 const SUMO_HELP = `Rakiplerini platformdan aşağı it · Turboyla çarpmak çok sert iter · ${SUMO.shrinkAfter}. saniyeden sonra platform küçülür · W gaz · S fren · A D / ← → dönüş · Space drift · Shift turbo · R turu yinele · M ses · H panel · Esc menü`;
@@ -373,7 +376,7 @@ async function connect() {
         onCorrection: (id, dx, dz, dh, dm) => view.shiftPrevious(id, dx, dz, dh, dm),
       };
       if (start.arena) {
-        useArena(start.bomb ? bombTrack : start.sumo ? sumoTrack : start.escape ? escapeTrack : start.paint ? paintTrack : arenaTrack);
+        useArena(start.bomb ? bombTrack : start.sumo ? sumoTrack : start.escape ? escapeTrack : start.paint ? paintTrack : start.gold ? goldTrack : arenaTrack);
         useSession(createOnlineArenaSession({ ...net, onSwitch: () => view.cut() }));
       } else {
         useMap(start.map);
@@ -589,19 +592,19 @@ function onRoom(next) {
   el('itemsBox').disabled = !host || room.state === 'racing';
   el('startBtn').hidden = !host;
   el('startBtn').disabled = room.state === 'racing';
-  const tournament = room.format !== 1, ko = room.format === 'ko', bombs = room.format === 'bomb', sumo = room.format === 'sumo', escape = room.format === 'escape', paint = room.format === 'paint', arena = room.format === 'arena' || bombs || sumo || escape || paint;
+  const tournament = room.format !== 1, ko = room.format === 'ko', bombs = room.format === 'bomb', sumo = room.format === 'sumo', escape = room.format === 'escape', paint = room.format === 'paint', gold = room.format === 'gold', arena = room.format === 'arena' || bombs || sumo || escape || paint || gold;
   const locked = !host || room.state === 'racing' || cupRunning();
   for (const b of el('formats').children) {
     b.setAttribute('aria-pressed', String(b.dataset.format === String(room.format)));
     b.disabled = locked;
   }
   el('mapNote').hidden = !tournament;
-  setText(el('mapNote'), bombs ? 'Bomba Parkı kendi alanında (Lunapark) oynanır' : sumo ? 'Sumo kendi platformunda oynanır' : escape ? 'Kaçış kendi yolunda oynanır' : paint ? 'Boya Meydanı kendi atölyesinde oynanır' : arena ? 'İz Arenası kendi alanında oynanır' : ko ? 'sırayla gelir' : 'rastgele ve tekrarsız gelir');
+  setText(el('mapNote'), bombs ? 'Bomba Parkı kendi alanında (Lunapark) oynanır' : sumo ? 'Sumo kendi platformunda oynanır' : escape ? 'Kaçış kendi yolunda oynanır' : paint ? 'Boya Meydanı kendi atölyesinde oynanır' : gold ? 'Altın Avı kendi madeninde oynanır' : arena ? 'İz Arenası kendi alanında oynanır' : ko ? 'sırayla gelir' : 'rastgele ve tekrarsız gelir');
   el('botsBox').disabled = locked;
   el('itemsBox').disabled = locked || arena;
-  setText(el('startBtn'), cupRunning() ? (room.cup.arena ? 'Sıradaki tur' : 'Sıradaki yarış') : bombs ? 'Bomba maçını başlat' : sumo ? 'Sumo maçını başlat' : escape ? 'Kaçış maçını başlat' : paint ? 'Boya maçını başlat' : arena ? 'Arena maçını başlat' : ko ? 'Elemeyi başlat' : tournament ? 'Turnuvayı başlat' : 'Yarışı başlat');
+  setText(el('startBtn'), cupRunning() ? (room.cup.arena ? 'Sıradaki tur' : 'Sıradaki yarış') : bombs ? 'Bomba maçını başlat' : sumo ? 'Sumo maçını başlat' : escape ? 'Kaçış maçını başlat' : paint ? 'Boya maçını başlat' : gold ? 'Altın maçını başlat' : arena ? 'Arena maçını başlat' : ko ? 'Elemeyi başlat' : tournament ? 'Turnuvayı başlat' : 'Yarışı başlat');
   showMap(tournament ? null : room.map, locked || tournament);
-  setText(el('lobbyStatus'), cupRunning() && room.cup.arena ? `${room.cup.bomb ? 'Bomba' : room.cup.sumo ? 'Sumo' : room.cup.escape ? 'Kaçış' : room.cup.paint ? 'Boya' : 'Arena'} maçı sürüyor (tur ${room.cup.race}) — sıradaki turda sen de varsın.`
+  setText(el('lobbyStatus'), cupRunning() && room.cup.arena ? `${room.cup.bomb ? 'Bomba' : room.cup.sumo ? 'Sumo' : room.cup.escape ? 'Kaçış' : room.cup.paint ? 'Boya' : room.cup.gold ? 'Altın' : 'Arena'} maçı sürüyor (tur ${room.cup.race}) — sıradaki turda sen de varsın.`
     : cupRunning() && room.cup.ko ? `Eleme sürüyor (yarış ${room.cup.race}/${room.cup.total}) — ${racingInKo() ? 'sıradaki yarışta sen de varsın.' : 'yarışlar başlayınca izlersin.'}`
     : cupRunning() ? `Turnuva sürüyor (yarış ${room.cup.race}/${room.cup.total}) — sıradaki yarışta sen de varsın.`
     : room.state === 'racing' ? 'Yarış sürüyor — bir sonrakinde sen de varsın.'
@@ -632,10 +635,11 @@ el('bombBtn').addEventListener('click', e => { e.currentTarget.blur(); startAren
 el('sumoBtn').addEventListener('click', e => { e.currentTarget.blur(); startArena('sumo'); });
 el('escapeBtn').addEventListener('click', e => { e.currentTarget.blur(); startArena('escape'); });
 el('paintBtn').addEventListener('click', e => { e.currentTarget.blur(); startArena('paint'); });
+el('goldBtn').addEventListener('click', e => { e.currentTarget.blur(); startArena('gold'); });
 el('startBtn').addEventListener('click', e => { e.currentTarget.blur(); audio.unlock(); socket.emit('start'); });
 el('formats').addEventListener('click', e => {
   const button = e.target.closest('button');
-  if (button) { button.blur(); const value = button.dataset.format; socket.emit('setFormat', ['ko', 'arena', 'bomb', 'sumo', 'escape', 'paint'].includes(value) ? value : Number(value)); }
+  if (button) { button.blur(); const value = button.dataset.format; socket.emit('setFormat', ['ko', 'arena', 'bomb', 'sumo', 'escape', 'paint', 'gold'].includes(value) ? value : Number(value)); }
 });
 el('botsBox').addEventListener('change', e => socket.emit('setBots', e.target.checked));
 el('itemsBox').addEventListener('change', e => socket.emit('setItems', e.target.checked));
@@ -877,6 +881,7 @@ function handleEvents(events) {
     if (session.world.sumo && handleSumoEvent(ev)) continue;
     if (session.world.escape && handleEscapeEvent(ev)) continue;
     if (session.world.painting && handlePaintEvent(ev)) continue;
+    if (session.world.gold && handleGoldEvent(ev)) continue;
     if (ev.type === 'box' || ev.type === 'power' || ev.type === 'shield') {
       const power = POWERS[ev.power || 'shield'], ours = ev.car === session.me.id;
       view.powerBurst(ev.x, ev.z, power.color, ev.type === 'power' && ev.power === 'wipe' ? 1.05 : 0.35);
@@ -1003,6 +1008,7 @@ function updateHud(dt) {
   if (session.world.sumo) { updateSumoFeel(dt); updateSumoHud(); updateArenaMatch(); return; }
   if (session.world.escape) { updateEscapeFeel(dt); updateEscapeHud(); updateArenaMatch(); return; }
   if (session.world.painting) { updatePaintFeel(dt); updatePaintHud(); updateArenaMatch(); return; }
+  if (session.world.gold) { updateGoldFeel(dt); updateGoldHud(); updateArenaMatch(); return; }
   if (session.arena) { updateArenaFeel(dt); updateArenaHud(); updateArenaMatch(); return; }
   const closing = screen === 'game' ? nearCrossing(kart) : null;
   if (closing) {
@@ -1547,6 +1553,131 @@ function drawPaintMap() {
   mapCtx.restore();
 }
 
+/* ---------- Altın Avı: olaylar, süre, yazılar ---------- */
+function handleGoldEvent(ev) {
+  const { world } = session, me = session.me, mine = ev.car === me.id;
+  const near = ev.x === undefined ? Infinity : Math.hypot(ev.x - me.kart.x, ev.z - me.kart.z);
+  if (ev.type === 'coin') {
+    if (!mine) return true;
+    const now = performance.now() / 1000;
+    session.coinCombo = now - (session.coinAt || 0) < 0.8 ? (session.coinCombo || 0) + 1 : 0;
+    session.coinAt = now;
+    audio.coin(session.coinCombo, ev.v > 1);
+    return true;
+  }
+  if (ev.type === 'rob') {
+    view.powerBurst(ev.x, ev.z, '#ffc928', 0.5 + Math.min(0.6, ev.amount / 30));
+    audio.spill(ev.amount, mine || ev.other === me.id ? 1 : clamp(1 - near / 50, 0, 0.5));
+    if (ev.other === me.id) audio.snatch();
+    if (session.spectator) return true;
+    if (mine) { view.shake(0.6); flashText = `soyuldun! -${ev.amount}<small>${esc(world.cars[ev.other].name)} çarptı</small>`; flashTimer = 1.6; }
+    else if (ev.other === me.id) { view.shake(0.25); flashText = `soydun! ${ev.amount} altın saçıldı<small>kap onları</small>`; flashTimer = 1.4; }
+    return true;
+  }
+  if (ev.type === 'bank') {
+    view.powerBurst(ev.x, ev.z, hex(world.cars[ev.car].color), 0.4);
+    if (mine) { audio.bank(ev.amount); flashText = `+${ev.amount} kasada`; flashTimer = 1.3; }
+    return true;
+  }
+  if (ev.type === 'rain') { audio.goldRain(); flashText = 'altın yağmuru!<small>ortaya koş</small>'; flashTimer = 2; view.shake(0.2); return true; }
+  if (ev.type === 'wallHit') {
+    if (mine) { audio.onEvent({ type: 'wall', strength: ev.strength }, true); if (ev.strength > 10) view.shake(Math.min(0.5, ev.strength / 30)); }
+    return true;
+  }
+  return false;
+}
+function updateGoldFeel(dt) {
+  const { world } = session;
+  const live = screen === 'game' && !world.over && !session.ended && world.time > 0;
+  const tension = clamp(1 - (GOLD.time - world.time) / GOLD.warn, 0, 1);
+  if (live) {
+    beatTimer -= dt;
+    if (beatTimer <= 0) { audio.mine(beat++, tension); beatTimer = 0.17 - tension * 0.035; }
+  } else { beatTimer = 0; beat = 0; }
+  // yüklüyken giderken şıngırtı
+  const me = session.me, load = clamp(me.carried / 25, 0, 1);
+  session.jingleTimer = Math.max(0, (session.jingleTimer || 0) - dt);
+  if (live && me.carried > 0 && Math.abs(me.kart.speed) > 6 && session.jingleTimer === 0) { audio.jingle(load); session.jingleTimer = 0.38 - load * 0.18; }
+  // yüklüyken üstüne hızla gelen rakip: kalp atışı ve uyarı
+  session.goldThreat = null;
+  if (live && session.mine && me === session.mine && me.carried >= 5 && me.guard <= world.time) {
+    let best = 22;
+    for (const o of world.cars) {
+      if (o === me) continue;
+      const dx = me.kart.x - o.kart.x, dz = me.kart.z - o.kart.z, d = Math.hypot(dx, dz);
+      const toward = (Math.sin(o.kart.moveDir) * dx + Math.cos(o.kart.moveDir) * dz) / (d || 1) * o.kart.speed;
+      if (d < best && toward > 10) { best = d; session.goldThreat = o; }
+    }
+    heartTimer -= dt;
+    if (session.goldThreat && heartTimer <= 0) { const near = 1 - best / 22; audio.heartbeat(0.4 + 0.6 * near); heartTimer = 0.7 - near * 0.4; }
+  }
+  const rest = Math.ceil(GOLD.time - world.time);
+  if (live && rest <= 10 && rest !== session.goldTick) { session.goldTick = rest; audio.countTick(rest); }
+  if (world.over && !session.whistled && screen === 'game') { session.whistled = world.coins; audio.whistle(); }
+  if (!world.over) session.whistled = null;
+}
+const goldOrder = world => [...world.cars].sort((a, b) => b.banked - a.banked || a.id - b.id);
+function updateGoldHud() {
+  const { world, mine } = session, watched = session.me;
+  setText(el('leftNo'), String(goldOrder(world).indexOf(watched) + 1));
+  setText(el('leftTotal'), `/${world.cars.length} sıra`);
+  const rest = Math.ceil(Math.max(0, GOLD.time - Math.max(0, world.time)));
+  setText(el('arenaTime'), `${Math.floor(rest / 60)}:${String(rest % 60).padStart(2, '0')}`);
+  // üstte kasaların payı (kasaya konmuş bütün altına göre); boşken düz krem
+  const total = world.cars.reduce((a, c) => a + c.banked, 0);
+  const bar = total ? goldOrder(world).filter(c => c.banked > 0).map(c =>
+    `<i class="${c === watched ? 'me' : ''}" style="width:${(c.banked / total * 100).toFixed(2)}%;background:${hex(c.color)}"></i>`).join('') : '';
+  if (paintBar.dataset.html !== bar) { paintBar.dataset.html = bar; paintBar.innerHTML = bar; }
+  paintBar.classList.toggle('hurry', !world.over && world.time > GOLD.time - 10);
+  const slot = el('itemSlot');
+  slot.hidden = screen !== 'game';
+  setText(el('itemName'), `${watched.carried} elde`);
+  setText(el('itemHint'), `kasada ${watched.banked}${watched.carried ? ' · kasaya götür' : ' · altın topla'}`);
+  slot.style.setProperty('--item', watched.carried >= 12 ? '#ff8a1f' : '#ffc928');
+  slot.classList.add('full');
+  let html = '';
+  if (screen !== 'game' || !resultsEl.hidden) html = '';
+  else if (pending && askText(pending.action)) html = `<span style="color:var(--yellow)">${askText(pending.action)}</span>`;
+  else if (world.over) {
+    const name = id => esc(world.cars[id].name);
+    html = world.winner === mine?.id ? '<span style="color:#ffd23f">TURU KAZANDIN!</span>'
+      : world.winner === null ? 'BERABERE' : `<span style="color:${hex(world.cars[world.winner].color)}">${name(world.winner)} KAZANDI</span>`;
+  } else if (session.spectator) html = `<span style="color:#fff">İZLİYORSUN: ${esc(watched.name)}</span><small>← → başka araç</small>`;
+  else if (flashTimer > 0) html = `<span style="color:#ffd23f">${flashText.toLocaleUpperCase('tr')}</span>`;
+  else if (world.time > 0 && world.time < 2.5) html = '<span style="color:#ffc928">ALTINLARI TOPLA!</span><small>kendi kasana götür</small>';
+  else if (world.time > GOLD.time - 10 && watched.carried > 0) html = `<span style="color:#ff5a3c">SON ${rest} SANİYE!</span><small>elindekini kasaya yetiştir</small>`;
+  else if (world.time > GOLD.time - 10) html = `<span style="color:#ff5a3c">SON ${rest} SANİYE!</span>`;
+  else if (session.goldThreat) html = `<span style="color:#ff5a3c">DİKKAT!</span><small>${esc(session.goldThreat.name)} üstüne geliyor</small>`;
+  else if (watched.carried >= 12) html = '<span style="color:#ff8a1f">KASAYA GÖTÜR!</span><small>ağırlaştın, soyulabilirsin</small>';
+  else if (mine?.kart.bigActive) html = '<span style="color:var(--accent)">TURBO!</span>';
+  if (statusEl.dataset.html !== html) { statusEl.dataset.html = html; statusEl.innerHTML = html; }
+  glitch.update(0, 0);
+}
+// küçük harita: saha, kasalar, altınlar
+function drawGoldMap() {
+  const world = session.world, k = mapView.k, X = x => mapView.ox + x * k, Y = z => mapView.oz + z * k, size = 2 * GOLD.half * k;
+  mapCtx.save();
+  mapCtx.fillStyle = '#5a4434'; mapCtx.fillRect(X(-GOLD.half), Y(-GOLD.half), size, size);
+  mapCtx.strokeStyle = '#ffffff'; mapCtx.lineWidth = 3; mapCtx.strokeRect(X(-GOLD.half), Y(-GOLD.half), size, size);
+  world.cars.forEach(car => {
+    const v = vaultOf(world, car);
+    mapCtx.beginPath(); mapCtx.arc(X(v.x), Y(v.z), GOLD.vault * k, 0, Math.PI * 2);
+    mapCtx.fillStyle = hex(car.color); mapCtx.globalAlpha = 0.55; mapCtx.fill(); mapCtx.globalAlpha = 1;
+    mapCtx.strokeStyle = car === session.me ? '#ffffff' : '#1b1f3a'; mapCtx.lineWidth = car === session.me ? 3 : 1.5; mapCtx.stroke();
+  });
+  mapCtx.fillStyle = '#ffd23f';
+  for (const c of world.coins) { mapCtx.beginPath(); mapCtx.arc(X(c.x), Y(c.z), c.v > 1 ? 4.5 : 2.5, 0, Math.PI * 2); mapCtx.fill(); }
+  // altın taşıyanların çevresinde yük kadar halka
+  for (const car of world.cars) if (car.carried > 0) {
+    mapCtx.beginPath(); mapCtx.arc(X(car.kart.x), Y(car.kart.z), 10 + Math.min(12, car.carried * 0.6), 0, Math.PI * 2);
+    mapCtx.strokeStyle = '#ffc928'; mapCtx.lineWidth = 2.5; mapCtx.stroke();
+  }
+  const me = session.me;
+  mapCtx.beginPath(); mapCtx.arc(X(me.kart.x), Y(me.kart.z), 17 + 2 * Math.sin(performance.now() / 160), 0, Math.PI * 2);
+  mapCtx.strokeStyle = '#ffffff'; mapCtx.lineWidth = 3; mapCtx.stroke();
+  mapCtx.restore();
+}
+
 // galibiyetler dolu / boş noktalarla
 const pips = (wins, target) => `<span class="pips">${'<u class="on"></u>'.repeat(wins)}${'<u></u>'.repeat(target - wins)}</span>`;
 let scoreHtml = '';
@@ -1556,9 +1687,12 @@ function updateArenaMatch() {
   const table = matchTable(match, world);
   // listede sıra yalnızca galibiyetle değişir (tur ortasında satırlar zıplamasın)
   // Boya Meydanı'nda liste tur içinde de boyanan yere göre sıralanır, yanında yüzde
-  const paintRank = world.painting && !world.over;
-  const live = [...table].sort((a, b) => (paintRank ? 0 : b.wins - a.wins) || (world.painting ? world.counts[b.id] - world.counts[a.id] : 0) || a.id - b.id).map(row => {
+  // Boya Meydanı'nda ve Altın Avı'nda liste tur içinde de puana (boyanan yer / kasa) göre sıralanır
+  const score = id => world.painting ? world.counts[id] : world.gold ? world.cars[id].banked : 0;
+  const paintRank = (world.painting || world.gold) && !world.over;
+  const live = [...table].sort((a, b) => (paintRank ? 0 : b.wins - a.wins) || score(b.id) - score(a.id) || a.id - b.id).map(row => {
     const car = world.cars[row.id];
+    if (world.gold) return `<li class="${car === mine ? 'me' : ''}" style="--car:${hex(car.color)}"><i></i><span class="who">${esc(car.name)}</span><b class="pct">${car.banked}</b>${pips(row.wins, match.target)}</li>`;
     if (world.painting) {
       const pct = Math.round(shareOf(world, car.id) * 100);
       return `<li class="${car === mine ? 'me' : ''}" style="--car:${hex(car.color)}"><i></i><span class="who">${esc(car.name)}</span><b class="pct">%${pct}</b>${pips(row.wins, match.target)}</li>`;
@@ -1600,7 +1734,7 @@ function showArenaResults(table, match) {
   el('standTable').hidden = true; el('resTable').hidden = true;
   el('cupTable').innerHTML = (final ? '' : '<tr><th>Maç durumu</th><th></th><th>Galibiyet</th></tr>') + table.slice(top.length).map((row, k) => {
     const car = world.cars[row.id];
-    return `<tr class="${car === mine ? 'me' : ''}"><td>${top.length + k + 1}. <i style="background:${hex(car.color)}"></i>${esc(car.name)} <small class="veh">${VEHICLES[car.kart.vehicle].name}${world.given ? ` · bombayı ${world.given[car.id]} kez verdi` : ''}${world.pushed ? ` · ${world.pushed[car.id]} kişi düşürdü` : ''}${world.escape ? ` · ${Math.round(car.best)} m` : ''}${world.painting ? ` · %${Math.round(shareOf(world, car.id) * 100)} boyadı` : ''}</small></td>`
+    return `<tr class="${car === mine ? 'me' : ''}"><td>${top.length + k + 1}. <i style="background:${hex(car.color)}"></i>${esc(car.name)} <small class="veh">${VEHICLES[car.kart.vehicle].name}${world.given ? ` · bombayı ${world.given[car.id]} kez verdi` : ''}${world.pushed ? ` · ${world.pushed[car.id]} kişi düşürdü` : ''}${world.escape ? ` · ${Math.round(car.best)} m` : ''}${world.painting ? ` · %${Math.round(shareOf(world, car.id) * 100)} boyadı` : ''}${world.gold ? ` · kasada ${car.banked} altın` : ''}</small></td>`
       + `<td class="gain">${!final && world.winner === row.id ? '+1' : ''}</td><td>${pips(row.wins, match.target)}</td></tr>`;
   }).join('');
   el('cupTable').hidden = false;
@@ -1626,6 +1760,7 @@ function drawMapBase() {
   if (track.bomb) { drawBombBase(); return; }
   if (track.sumo) { drawSumoBase(); return; }
   if (track.escape) { mapBase.getContext('2d').clearRect(0, 0, mapBase.width, mapBase.height); mapView = { k: 1, ox: 0, oz: 0 }; return; }
+  if (track.gold) { const { width: w, height: h } = mapBase; mapBase.getContext('2d').clearRect(0, 0, w, h); mapView = { k: (Math.min(w, h) / 2 - 8) / GOLD.half, ox: w / 2, oz: h / 2 }; return; }
   if (track.paint) { const { width: w, height: h } = mapBase; mapBase.getContext('2d').clearRect(0, 0, w, h); mapView = { k: (Math.min(w, h) / 2 - 8) / PAINT_HALF, ox: w / 2, oz: h / 2 }; return; }
   if (track.arena) { drawArenaBase(); return; }
   let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
@@ -1885,6 +2020,7 @@ function drawMinimap() {
   mapCtx.clearRect(0, 0, mapCanvas.width, mapCanvas.height);
   mapCtx.drawImage(mapBase, 0, 0);
   if (session.world.painting) drawPaintMap();
+  else if (session.world.gold) drawGoldMap();
   else if (session.arena) drawMapTrails();
   // oyuncu en son çizilir (üstte kalsın)
   const cars = [...session.world.cars].sort((a, b) => (a === session.me) - (b === session.me));

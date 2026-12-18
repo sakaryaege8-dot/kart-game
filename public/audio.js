@@ -107,6 +107,12 @@ export function createAudio() {
     flute: ['D5', null, null, null, 'E5', null, 'G5', null, 'A5', null, null, null, 'G5', null, 'E5', null,
       'D5', null, null, null, 'B4', null, 'D5', null, 'E5', null, null, null, null, null, null, null],
   };
+  // Altın Avı: maden ezgisi (minör beşli dizi, banjo gibi kısa notalar)
+  const MINE = {
+    melody: ['A4', null, 'C5', 'D5', 'E5', null, 'D5', null, 'C5', null, 'A4', null, 'G4', null, 'A4', null,
+      'A4', null, 'C5', 'D5', 'E5', null, 'G5', null, 'E5', 'D5', 'C5', null, 'A4', null, null, null],
+    bass: ['A2', 'A2', 'C3', 'G2', 'A2', 'A2', 'E2', 'E2'],
+  };
   // Boya Meydanı: neşeli ksilofon ezgisi (majör beşli dizi)
   const ATELIER = {
     melody: ['C5', null, 'E5', 'G5', 'A5', null, 'G5', null, 'E5', null, 'D5', 'E5', 'C5', null, null, null,
@@ -375,6 +381,58 @@ export function createAudio() {
       if (tension > 0.45 && i % 2 === 1) tone(150, 0.12, { type: 'sine', vol: 0.06 * tension, to: 95 });       // ara davul sıklaşır
       const note = D.flute[i];
       if (note) wobble(hz(note), 0.34, { type: 'sine', vol: 0.045, depth: 0.012, rate: 5.5 });
+    },
+    /* ---------- Altın Avı ---------- */
+    // altın alma: metal "ding"; peş peşe alınca perde yükselir (combo 0, 1, 2 …); külçe daha dolgun çınlar
+    coin(combo, nugget) {
+      if (!ctx) return;
+      const f = 1320 * 2 ** (Math.min(combo, 8) / 12);
+      tone(f, 0.12, { type: 'square', vol: 0.045, to: f });
+      tone(f * 1.5, 0.18, { type: 'sine', vol: 0.06, to: f * 1.5, delay: 0.04 });
+      if (nugget) { tone(f / 2, 0.35, { type: 'triangle', vol: 0.1, to: f / 2 }); tone(f * 2, 0.3, { type: 'sine', vol: 0.05, to: f * 2, delay: 0.08 }); }
+    },
+    // altınlar yere saçılır: aşağı inen şıngırtı yağmuru ve tok çarpma. amount: saçılan miktar; near: 0 … 1
+    spill(amount, near) {
+      if (!ctx || near <= 0) return;
+      tone(130, 0.3, { type: 'sine', vol: 0.35 * near, to: 55 });
+      burst(0.2, 1800, { vol: 0.25 * near, to: 400 });
+      const n = Math.min(12, 3 + amount);
+      for (let i = 0; i < n; i++) {
+        const f = 2400 - i * 90 + Math.random() * 300;
+        tone(f, 0.07, { type: 'square', vol: 0.03 * near, to: f * 0.9, delay: 0.05 + i * 0.045 + Math.random() * 0.02 });
+      }
+    },
+    // soydun: kısa "ça-çing"
+    snatch() { if (ctx) { tone(988, 0.08, { type: 'square', vol: 0.08 }); tone(1480, 0.25, { type: 'square', vol: 0.07, delay: 0.08 }); } },
+    // kasaya bırakma: yazar kasa zili, ardından altın sayısınca para dökülmesi
+    bank(amount) {
+      if (!ctx) return;
+      burst(0.06, 3000, { vol: 0.18, to: 1500, type: 'bandpass', q: 2 });                 // kasa çekmecesi
+      tone(1760, 0.5, { type: 'sine', vol: 0.12, to: 1760, delay: 0.06 });               // zil
+      tone(2637, 0.4, { type: 'sine', vol: 0.06, to: 2637, delay: 0.06 });
+      const n = Math.min(14, 2 + Math.ceil(amount / 2));
+      for (let i = 0; i < n; i++) tone(1900 + Math.random() * 900, 0.05, { type: 'square', vol: 0.025, delay: 0.18 + i * 0.035 });
+    },
+    // altın yağmuru: gürleme ve uzun şıngırtı
+    goldRain() {
+      if (!ctx) return;
+      burst(1.4, 200, { vol: 0.3, to: 80 });
+      for (let i = 0; i < 24; i++) tone(1600 + Math.random() * 1400, 0.06, { type: 'square', vol: 0.025, delay: 0.2 + i * 0.06 + Math.random() * 0.04 });
+    },
+    // yükün şıngırtısı (giderken arada bir); load 0 … 1
+    jingle(load) {
+      if (!ctx) return;
+      for (let i = 0; i < 2 + Math.round(load * 2); i++) tone(2200 + Math.random() * 1200, 0.04, { type: 'square', vol: 0.012 + load * 0.015, delay: i * 0.03 });
+    },
+    // maden müziği (32 adımlık döngü): kazma vuruşu, alçak bas, minör beşli dizide ezgi; tension 0 … 1 (son saniyeler)
+    mine(step, tension) {
+      if (!ctx) return;
+      const i = step % 32, M = MINE, note = M.melody[i];
+      if (i % 8 === 0 || i % 8 === 5) { tone(1900, 0.05, { type: 'square', vol: 0.05 }); burst(0.05, 4200, { vol: 0.05, type: 'bandpass', q: 4 }); }   // kazma "tink"
+      if (i % 4 === 0) tone(hz(M.bass[Math.floor(i / 4)]), 0.28, { type: 'triangle', vol: 0.11 });
+      if (i % 4 === 2) burst(0.08, 260, { vol: 0.09 + tension * 0.06, to: 90 });          // tok vuruş
+      if (note) wobble(hz(note), 0.24, { type: 'triangle', vol: 0.05, depth: 0.01, rate: 6 });
+      if (tension > 0.4 && i % 2 === 1) burst(0.03, 7000, { vol: 0.03 * tension, type: 'highpass' });
     },
     /* ---------- Boya Meydanı ---------- */
     // kendi karonu boyayınca yumuşak "plop"; stolen: rakipten alınan karo biraz daha parlak çınlar. step: ezgiye bağlı perde
