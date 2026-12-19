@@ -4,8 +4,12 @@ const LOW_FPS = 50;            // ortalama bunun altındaysa bir kademe iner
 const VERY_LOW_FPS = 28;       // bunun altındaysa iki kademe birden
 const WINDOW = 2.5;            // ölçüm süresi (sn)
 const SETTLE = 2;              // tur başında ve kademe değişince bu kadar beklenir (ilk kareler hep yavaştır)
+const GOOD_FPS = 57;           // bunun üstünde kalındıkça inilen kademe geri alınır
+const CLIMB_AFTER = 4;         // geri çıkmadan önce üst üste bu kadar akıcı ölçüm (~10 sn)
 const GAIN = 1.1;              // en alta inmek FPS'i bu kadar artırmadıysa sorun grafikte değildir, eski kademeye dönülür
 export const TIERS = { high: 3, medium: 2, low: 1, lowest: 0 };
+// otomatik bunun altına inmez: daha aşağıda çözünürlük düşüp görüntü çamura döner (isteyen elle seçer)
+const FLOOR = TIERS.medium;
 
 export function gpuName(gl) {
   const ext = gl.getExtension('WEBGL_debug_renderer_info');
@@ -21,9 +25,10 @@ export const isWeakGpu = name => /swiftshader|basic render|llvmpipe|software/i.t
 export function createQuality({ apply, weak, choice = 'auto' }) {
   const start = weak ? TIERS.medium : TIERS.high;
   let mode = choice, tier, top = start, time = 0, frames = 0, wait = SETTLE, firstFps = null, stuck = false;
+  let good = 0, climbed = false, noClimb = false;
   const rest = () => { time = 0; frames = 0; wait = SETTLE; };
   const set = next => { tier = next; rest(); apply(tier); };
-  const begin = () => { top = start; firstFps = null; stuck = false; set(mode === 'auto' ? start : TIERS[mode]); };
+  const begin = () => { top = start; firstFps = null; stuck = false; good = 0; climbed = false; noClimb = false; set(mode === 'auto' ? start : TIERS[mode]); };
   begin();
   return {
     get mode() { return mode; },
@@ -39,8 +44,15 @@ export function createQuality({ apply, weak, choice = 'auto' }) {
       const fps = frames / time;
       time = 0; frames = 0;
       firstFps ??= fps;
-      if (fps >= LOW_FPS) return;
-      if (tier > 0) set(Math.max(0, tier - (fps < VERY_LOW_FPS ? 2 : 1)));
+      if (fps >= LOW_FPS) {
+        // geçici bir takılmadan sonra eski görüntüye dönülür
+        good = fps >= GOOD_FPS && tier < top && !noClimb ? good + 1 : 0;
+        if (good >= CLIMB_AFTER) { good = 0; climbed = true; set(tier + 1); }
+        return;
+      }
+      good = 0;
+      if (climbed) noClimb = true;                 // çıkınca yine yavaşladı: bir daha denenmez (görüntü gidip gelmesin)
+      if (tier > FLOOR) set(Math.max(FLOOR, tier - (fps < VERY_LOW_FPS ? 2 : 1)));
       else { stuck = true; if (fps < firstFps * GAIN) set(top); }
     },
   };

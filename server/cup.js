@@ -2,8 +2,9 @@
 // son kalan kazanır. İz Arenası ('arena'), Bomba Parkı ('bomb'), Sumo ('sumo'), Kaçış ('escape'), Boya Meydanı ('paint') ve Altın Avı ('gold') maçı: belli sayıda tur kazanan alır. Puan, galibiyet ve elenme koltuğa (renge) yazılır; oyuncu koltuğunu seri boyunca korur.
 import { MAPS, DRIVERS, makeRoster, cleanVehicle } from '../shared/sim.js';
 import { MATCH } from '../shared/arena.js';
+import { footballCars } from '../shared/football.js';
 
-export const FORMATS = [1, 3, 5, 7, 'ko', 'arena', 'bomb', 'sumo', 'escape', 'paint', 'gold']; // 1: tek yarış, 'ko': eleme, 'arena': İz Arenası, 'bomb': Bomba Parkı, 'sumo': Sumo, 'escape': Kaçış, 'paint': Boya Meydanı, 'gold': Altın Avı
+export const FORMATS = [1, 3, 5, 7, 'ko', 'arena', 'bomb', 'sumo', 'escape', 'paint', 'gold', 'football']; // 1: tek yarış, 'ko': eleme, 'arena': İz Arenası, 'bomb': Bomba Parkı, 'sumo': Sumo, 'escape': Kaçış, 'paint': Boya Meydanı, 'gold': Altın Avı
 export const POINTS = [10, 8, 6, 5, 4, 3, 2, 1];  // sıraya göre; yarışı bitiremeyen 0 alır
 export const cleanFormat = value => FORMATS.includes(value) ? value : 1;
 
@@ -21,14 +22,15 @@ const slot = (owner, botVehicle) => ({ owner, botVehicle, vehicle: botVehicle, n
 
 export function createCup(total, players, bots, seed) {
   // Bomba Parkı, Sumo ve Kaçış maçı, İz Arenası maçıyla aynı işler (arena: true); yalnızca oynanan oyun başkadır
-  const ko = total === 'ko', bomb = total === 'bomb', sumo = total === 'sumo', escape = total === 'escape', paint = total === 'paint', gold = total === 'gold', arena = total === 'arena' || bomb || sumo || escape || paint || gold;
-  const size = bots ? DRIVERS.length : players.length;
+  const ko = total === 'ko', bomb = total === 'bomb', sumo = total === 'sumo', escape = total === 'escape', paint = total === 'paint', gold = total === 'gold', football = total === 'football', arena = total === 'arena' || bomb || sumo || escape || paint || gold || football;
+  // Araba Futbolu tek maçtır ve takımlar eşit olsun diye araç sayısı oyuncu sayısına göre belirlenir
+  const size = !bots ? players.length : football ? footballCars(players.length) : DRIVERS.length;
   const vehicles = makeRoster([], DRIVERS.length, seed).map(r => r.vehicle);   // botların aracı turnuva boyunca aynı
   // elemede tek kişi kalana dek yarışılır
   // arenada total, maçı almak için gereken galibiyettir; tur sayısı önceden belli değildir
-  const races = arena ? MATCH.target : ko ? Math.min(size - 1, Object.keys(MAPS).length) : total;
+  const races = football ? 1 : arena ? MATCH.target : ko ? Math.min(size - 1, Object.keys(MAPS).length) : total;
   return {
-    ko, arena, bomb, sumo, escape, paint, gold, total: races, index: 0, scored: false, final: false, timer: null, nextAt: null, cars: [],
+    ko, arena, bomb, sumo, escape, paint, gold, football, total: races, index: 0, scored: false, final: false, timer: null, nextAt: null, cars: [],
     // elemede haritalar menüdeki sırayla gelir, turnuvada rastgele ve tekrarsız
     maps: arena ? [] : (ko ? Object.keys(MAPS) : shuffle(Object.keys(MAPS))).slice(0, races),
     slots: Array.from({ length: size }, (_, k) => slot(players[k]?.id ?? null, vehicles[k])),
@@ -61,6 +63,12 @@ export function cupRoster(cup, players) {
 // biten yarışın sıralamasına göre puan yazar (order: sıralanmış arabalar; winner: arenada turu alan araba)
 export function scoreCup(cup, order, winner = null) {
   const slotOf = car => cup.slots[cup.cars.length ? cup.cars[car.id] : car.id];
+  // Araba Futbolu: winner kazanan takımdır; takımın bütün koltukları galip sayılır ve maç biter
+  if (cup.football) {
+    for (const car of order) { const s = slotOf(car); s.wins = car.team === winner ? 1 : 0; s.place = s.wins ? 1 : 2; }
+    cup.scored = cup.final = true;
+    return;
+  }
   if (cup.arena) {
     order.forEach((car, k) => {
       const s = slotOf(car);
@@ -101,7 +109,7 @@ export const cupOrder = cup => cup.slots.map((s, car) => ({ ...s, car }))
 export function cupView(cup, players) {
   if (!cup) return null;
   return {
-    ko: cup.ko, arena: cup.arena, bomb: cup.bomb, sumo: cup.sumo, escape: cup.escape, paint: cup.paint, gold: cup.gold, total: cup.total, race: cup.index + 1, scored: cup.scored, final: cup.final,
+    ko: cup.ko, arena: cup.arena, bomb: cup.bomb, sumo: cup.sumo, escape: cup.escape, paint: cup.paint, gold: cup.gold, football: cup.football, total: cup.total, race: cup.index + 1, scored: cup.scored, final: cup.final,
     map: cup.maps[cup.index], nextMap: cup.final ? null : cup.maps[cup.index + (cup.scored ? 1 : 0)],
     nextIn: cup.nextAt ? Math.max(0, (cup.nextAt - Date.now()) / 1000) : null,
     table: cupOrder(cup).map(s => ({

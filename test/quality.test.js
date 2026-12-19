@@ -13,8 +13,10 @@ check('ayrı kartlar zayıf sayılmaz', ![nv, 'Intel(R) Arc(TM) A770 Graphics', 
 function play(q, fpsOf, seconds) { for (let t = 0; t < seconds;) { const dt = 1 / fpsOf(q.tier); q.frame(dt); t += dt; } }
 const make = (weak, choice) => { const seen = []; const q = createQuality({ apply: t => seen.push(t), weak, choice }); return { q, seen }; };
 { const { q } = make(false); play(q, () => 60, 60); check('akıcıysa yüksekte kalır', q.tier === TIERS.high); }
-{ const { q } = make(false); play(q, t => [90, 60, 40, 35][t], 30); check('yavaşsa akıcı olana dek iner', q.tier === TIERS.low, `kademe ${q.tier}`); }
-{ const { q } = make(false); play(q, t => [60, 45, 25, 17][t], 4.6); check('çok yavaşsa iki kademe birden iner', q.tier === TIERS.low); }
+{ const { q } = make(false); play(q, t => [90, 60, 40, 35][t], 30); check('yavaşsa iner ama ortanın altına inmez', q.tier === TIERS.medium, `kademe ${q.tier}`); }
+{ const { q } = make(false); play(q, t => [60, 45, 25, 17][t], 4.6); check('çok yavaşsa da otomatik ortada durur', q.tier === TIERS.medium); }
+{ const { q } = make(false); play(q, () => 20, 4.6); play(q, () => 144, 30); check('takılma geçince yükseğe geri çıkar', q.tier === TIERS.high, `kademe ${q.tier}`); }
+{ const { q, seen } = make(false); play(q, t => t === TIERS.high ? 40 : 60, 120); check('yine yavaşlıyorsa tekrar tekrar denemez', q.tier === TIERS.medium && seen.length === 4, seen.join(' ')); }
 { const { q } = make(false); play(q, () => 30, 60); check('inmek işe yaramazsa eski kademeye döner', q.tier === TIERS.high); }
 { const { q } = make(true); check('zayıf kart ortadan başlar', q.tier === TIERS.medium); }
 { const { q } = make(false, 'high'); play(q, () => 15, 30); check('elle seçim değişmez', q.tier === TIERS.high); q.choose('low'); check('seçim hemen uygulanır', q.tier === TIERS.low); }

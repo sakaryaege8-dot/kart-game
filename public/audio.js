@@ -283,6 +283,21 @@ export function createAudio() {
       if (i % 4 === 2) for (const n of C.chord[bar]) tone(hz(n), 0.1, { type: 'square', vol: 0.018 });   // pa
       if (tension > 0.5 && i % 2 === 1) burst(0.04, 7000, { vol: 0.03 * tension, type: 'highpass' });     // zil
     },
+    /* ---------- Araba Futbolu ---------- */
+    // topa vuruş: tok "güm"; hız arttıkça kalın ve yüksek. near: 0 … 1
+    kickBall(strength, near) {
+      if (!ctx || near <= 0.02) return;
+      const power = clamp(strength / 35, 0.15, 1);
+      tone(150 + power * 60, 0.16, { type: 'sine', vol: (0.15 + power * 0.3) * near, to: 48 });
+      burst(0.07, 1400, { vol: (0.08 + power * 0.2) * near, to: 300 });
+    },
+    ballBounce(strength, near) { if (ctx && near > 0.05) tone(190, 0.1, { type: 'sine', vol: clamp(strength / 80, 0.03, 0.18) * near, to: 80 }); },
+    carJump() { if (ctx) { tone(240, 0.16, { type: 'triangle', vol: 0.09, to: 560 }); burst(0.14, 700, { vol: 0.07, to: 2200, type: 'bandpass', q: 1.2 }); } },
+    // gol kornası; won: senin takımın attıysa parlak, değilse kısa ve boğuk
+    goalHorn(won) {
+      if (!ctx) return;
+      for (const delay of won ? [0, 0.42, 0.84] : [0]) for (const f of won ? [233, 294, 349] : [185, 220]) tone(f, delay > 0.8 ? 1 : 0.34, { type: 'sawtooth', vol: 0.085, delay });
+    },
     /* ---------- Kaçış ---------- */
     // arkadaki lav: level 0 (uzak / sessiz) … 1 (dibinde); gürleme ve çıtırtı yaklaştıkça yükselir
     setLava(level) {

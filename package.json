@@ -22,6 +22,8 @@
     "test:paint-online": "node test/paint-online.test.js",
     "test:quality": "node test/quality.test.js",
     "test:gold": "node test/gold.test.js",
+    "test:football": "node test/football.test.js",
+    "test:football-online": "node test/football-online.test.js",
     "test:gold-online": "node test/gold-online.test.js",
     "test:arena-online": "node test/arena-online.test.js",
     "test:items": "node test/items.test.js",

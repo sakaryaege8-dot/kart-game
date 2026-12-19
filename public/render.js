@@ -25,6 +25,7 @@ import { buildSumoRing } from './sumo-world.js';
 import { buildEscapeRoad } from './escape-world.js';
 import { buildPaintSquare } from './paint-world.js';
 import { buildGoldMine } from './gold-world.js';
+import { buildFootballPitch } from './football-world.js';
 import { TRAIL } from '/shared/arena.js';
 
 export function createRenderer(canvas, initialTrack) {
@@ -124,7 +125,7 @@ function buildArenaLevel() {
   paintTheme(THEMES[track.theme]);
   // önceki harita yokuşluysa zemin tepeli kalmasın (araçlar tepeciklerin içinde kayboluyordu)
   if (ground.geometry !== flatGround) { ground.geometry.dispose(); ground.geometry = flatGround; }
-  const decor = track.bomb ? buildBombPark(level) : track.sumo ? buildSumoRing(level) : track.escape ? buildEscapeRoad(level) : track.paint ? buildPaintSquare(level) : track.gold ? buildGoldMine(level) : buildArena(level);
+  const decor = track.bomb ? buildBombPark(level) : track.sumo ? buildSumoRing(level) : track.escape ? buildEscapeRoad(level) : track.paint ? buildPaintSquare(level) : track.gold ? buildGoldMine(level) : track.football ? buildFootballPitch(level, track.field) : buildArena(level);
   const none = () => {};
   rollGumballs = rollSnowballs = runGeysers = dropRocks = bobSprings = tipDominoes = runBelts = runLasers = runJump = runTrain = runStorm = runTornadoes = none;
   roadSurface = { emissive: new THREE.Color() };
@@ -478,7 +479,7 @@ function emitDriving(v, kart, x, z, dt, drifting, boosting) {
 
 
 // me: takip edilen araba; offset yalnızca o araba için
-function render({ cars, me, alpha, dt, steer, maxSpeed, offset, items, arena = null, lookBack = false }) {
+function render({ cars, me, alpha, dt, steer, maxSpeed, offset, items, arena = null, lookBack = false, focus = null }) {
   let mine = null;
   tails.clear();
   for (const car of cars) {
@@ -503,7 +504,7 @@ function render({ cars, me, alpha, dt, steer, maxSpeed, offset, items, arena = n
     if (isMe) mine = { pos, v };
   }
   trails.update(arena, tails);
-  if (arena) { scenery.shrink(arena.time); scenery.bombs(arena, tails); scenery.live?.(arena); }
+  if (arena) { scenery.shrink(arena.time); scenery.bombs(arena, tails); scenery.live?.(arena, alpha, me); }
   arenaFx.update(dt, arena, tails, me);
   sky.position.set(camera.position.x, 0, camera.position.z);
   // zıplayan pist: yol yanıp söner
@@ -531,13 +532,15 @@ function render({ cars, me, alpha, dt, steer, maxSpeed, offset, items, arena = n
 
   // kamera: hareket yönünü izler, drift'te araba yandan biraz görünsün
   const reversing = kart.speed < -0.5;
-  const targetYaw = reversing ? heading : moveDir + angDiff(heading, moveDir) * 0.3;
+  let targetYaw = reversing ? heading : moveDir + angDiff(heading, moveDir) * 0.3;
+  // topa kilit (Araba Futbolu): kamera aracın arkasından topa bakar; top dibindeyken yön zıplamasın
+  if (focus) targetYaw = Math.hypot(focus.x - x, focus.z - z) > 5 ? Math.atan2(focus.x - x, focus.z - z) : cam.yaw;
   if (!cam.inited) { cam.yaw = targetYaw; }
   cam.yaw += angDiff(targetYaw, cam.yaw) * (1 - Math.exp(-5 * dt));
   const speedN = clamp(Math.abs(kart.speed) / maxSpeed, 0, 1.6);
   // süzülürken kamera geri ve yukarı çekilip manzarayı gösterir, inince yumuşakça döner
   cam.air = lerp(cam.air, kart.floaty && kart.jumpTime > 0 ? 1 : 0, 1 - Math.exp(-3.5 * dt));
-  const wide = track.bomb ? 0.45 : track.sumo ? 0.5 : track.escape ? 0.3 : track.paint ? 0.55 : track.gold ? 0.5 : track.arena ? 1 : 0;   // arenada geniş alan görünsün diye kamera iyice geride ve yüksekte
+  const wide = track.bomb ? 0.45 : track.sumo ? 0.5 : track.escape ? 0.3 : track.paint ? 0.55 : track.gold ? 0.5 : track.football ? 0.45 : track.arena ? 1 : 0;   // arenada geniş alan görünsün diye kamera iyice geride ve yüksekte
   const dist = mine.v.spec.camDist + speedN * 1.2 + cam.air * 4.5 + wide * 10, height = mine.v.spec.camHeight + cam.air * 2.2 + wide * 12;
   // geriye bakış: tuş basılıyken kamera aracın önüne geçip arkayı gösterir; geçiş anında kaymadan atlar
   const viewYaw = cam.yaw + (lookBack ? Math.PI : 0);
@@ -552,6 +555,7 @@ function render({ cars, me, alpha, dt, steer, maxSpeed, offset, items, arena = n
   const ahead = lookBack ? 11 : 4 + wide * 9;                 // geriye bakarken kendi aracın ekranın altında kalır
   lookV.set(x + Math.sin(viewYaw) * ahead, mine.v.spec.lookY + lift * 0.7, z + Math.cos(viewYaw) * ahead);
   lookV.y += hillAt(lookV.x, lookV.z);
+  if (focus && !lookBack) lookV.y += Math.min(6, focus.y * 0.6);          // havadaki top ekranda kalsın
   camera.lookAt(lookV);
   const fov = 68 + wide * 8 + speedN * 6 + kart.boostExtra * 18;
   if (Math.abs(camera.fov - fov) > 0.05) { camera.fov = lerp(camera.fov, fov, 1 - Math.exp(-6 * dt)); camera.updateProjectionMatrix(); }

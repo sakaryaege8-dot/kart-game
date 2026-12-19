@@ -1,4 +1,4 @@
-// İz Arenası, Bomba Parkı (start.bomb), Sumo (start.sumo), Kaçış (start.escape), Boya Meydanı (start.paint) ve Altın Avı (start.gold) online oturumu. Bütün araçlar kendi araban kadar "ileride" tahmin edilir (diğerleri son
+// İz Arenası, Bomba Parkı (start.bomb), Sumo (start.sumo), Kaçış (start.escape), Boya Meydanı (start.paint) ve Altın Avı (start.gold) ve Araba Futbolu (start.football) online oturumu. Bütün araçlar kendi araban kadar "ileride" tahmin edilir (diğerleri son
 // tuşlarıyla yürütülür): izler ekranda sunucunun hüküm verdiği yerde görünsün. Kimin elendiğine yalnızca sunucu karar verir.
 // DOM kullanmaz; testlerde Node'da da çalışır.
 import { defaultTuning, encodeInput, decodeInput, angDiff, clamp, goTime, NEUTRAL_INPUT } from '../shared/sim.js';
@@ -8,6 +8,7 @@ import { createSumoFromRoster, moveSumo } from '../shared/sumo.js';
 import { createEscapeFromRoster, moveEscape } from '../shared/escape.js';
 import { createPaintFromRoster, movePaint } from '../shared/paint.js';
 import { GOLD, createGoldFromRoster, moveGold } from '../shared/gold.js';
+import { createFootballFromRoster, moveFootball } from '../shared/football.js';
 
 const STEP = 1 / 60;
 const TARGET_MARGIN = 5;      // girdilerimiz sunucunun bu kadar tick önünde varsın
@@ -16,7 +17,7 @@ const SNAP_DISTANCE = 6;      // bundan büyük düzeltme yumuşatılmaz
 const WATCH_DELAY = 1.4;      // elenince kamera bu kadar sonra sağ kalan bir araca geçer
 export const RESULT_DELAY = 2.2;
 // hükmü sunucunun verdiği olaylar: yalnızca paketten gelir, tahminden gelmez
-const SERVER_EVENTS = ['out', 'arenaOver', 'box', 'power', 'shield', 'boom', 'pass', 'bombNew', 'blasted', 'tunnelIn', 'tunnelOut', 'boing', 'ram', 'drop', 'smash', 'coin', 'rob', 'bank', 'rain'];  // tur bitince kazanan yazısı bu kadar görünür, sonra puan tablosu açılır
+const SERVER_EVENTS = ['out', 'arenaOver', 'box', 'power', 'shield', 'boom', 'pass', 'bombNew', 'blasted', 'tunnelIn', 'tunnelOut', 'boing', 'ram', 'drop', 'smash', 'coin', 'rob', 'bank', 'rain', 'goal', 'golden', 'fullTime'];  // tur bitince kazanan yazısı bu kadar görünür, sonra puan tablosu açılır
 
 // elenen (ya da arabası olmayan) oyuncunun izlediği araç. mine: kendi araban ya da null
 export function createWatcher(world, mine, onSwitch) {
@@ -42,10 +43,12 @@ export function createWatcher(world, mine, onSwitch) {
 
 export function createOnlineArenaSession({ start, rtt, send, onCorrection, onSwitch }) {
   const cfg = defaultTuning();
-  const bomb = !!start.bomb, sumo = !!start.sumo, escape = !!start.escape, paint = !!start.paint, gold = !!start.gold;
+  const bomb = !!start.bomb, sumo = !!start.sumo, escape = !!start.escape, paint = !!start.paint, gold = !!start.gold, football = !!start.football;
   // Kaçış'ta engeller, Altın Avı'nda kasaların yeri tohumdan gelir: sunucunun tohumu kullanılır ki herkes aynısını görsün
-  const world = (bomb ? createBombFromRoster : sumo ? createSumoFromRoster : escape ? createEscapeFromRoster : paint ? createPaintFromRoster : gold ? createGoldFromRoster : createArenaFromRoster)(start.roster, escape || gold ? start.seed : 1);
-  const move = bomb ? moveBomb : sumo ? moveSumo : escape ? moveEscape : paint ? movePaint : gold ? moveGold : moveArena;
+  const world = (bomb ? createBombFromRoster : sumo ? createSumoFromRoster : escape ? createEscapeFromRoster : paint ? createPaintFromRoster : gold ? createGoldFromRoster : football ? createFootballFromRoster : createArenaFromRoster)(start.roster, escape || gold ? start.seed : 1);
+  const move = bomb ? moveBomb : sumo ? moveSumo : escape ? moveEscape : paint ? movePaint : gold ? moveGold : football ? moveFootball : moveArena;
+  // topun ağ düzeltmesi: görünüm bunu ekler ve zamanla sıfırlanır (top sıçramasın)
+  if (football) world.ballOffset = { x: 0, y: 0, z: 0 };
   // Boya Meydanı: sunucunun onayladığı karolar; her pakette ekrandaki ızgara buna döner, tahmin üstüne yeniden oynanır
   const confirmed = paint ? Int8Array.from(world.paint) : null;
   const mine = start.spectate || start.carId === null ? null : world.cars[start.carId];
@@ -149,6 +152,18 @@ export function createOnlineArenaSession({ start, rtt, send, onCorrection, onSwi
     for (const [id, x, z, v, wait] of snap.go.add) if (!known.has(id)) world.coins.push({ id, x, z, v, wait });
     if (gone.size) world.coins = world.coins.filter(c => !gone.has(c.id));
   }
+  // Araba Futbolu: araçlar, top, skor ve süre sunucudan aynen alınır
+  function applyFootball(snap) {
+    const { ball, clock, golden, score, celebrate, lastGoal } = snap.fb;
+    Object.assign(world, { time: snap.time, over: snap.over, winner: snap.winner, clock, golden, score, celebrate, lastGoal });
+    const [x, y, z, vx, vy, vz] = ball;
+    Object.assign(world.ball, { x, y, z, vx, vy, vz, px: x, py: y, pz: z });
+    world.cars.forEach((car, i) => {
+      const data = snap.cars[i], [h, vy, wasJump] = data.x;
+      Object.assign(car.kart, data.k);
+      Object.assign(car, { held: data.i, out: data.o, h, vy, wasJump });
+    });
+  }
   // kendi aracının değdiği altın hemen gizlenir (kimin aldığına sunucu karar verir; ona yazılmadıysa altın geri görünür)
   function hideTouched() {
     const k = mine.kart;
@@ -159,12 +174,17 @@ export function createOnlineArenaSession({ start, rtt, send, onCorrection, onSwi
   // sunucu durumuna dön, aradaki tickleri yeniden oynat, farkı yumuşat
   function reconcile(snap) {
     const old = world.cars.map(c => ({ x: c.kart.x, z: c.kart.z, heading: c.kart.heading, moveDir: c.kart.moveDir }));
-    const first = !latest;
+    const first = !latest, seen = football ? { x: world.ball.x, y: world.ball.y, z: world.ball.z } : null;
     latest = snap;
-    if (bomb) applyBomb(snap); else if (sumo) applySumo(snap); else if (escape) applyEscape(snap); else if (paint) applyPaint(snap); else if (gold) applyGold(snap); else applyTrails(snap);
+    if (football) applyFootball(snap); else if (bomb) applyBomb(snap); else if (sumo) applySumo(snap); else if (escape) applyEscape(snap); else if (paint) applyPaint(snap); else if (gold) applyGold(snap); else applyTrails(snap);
     if (tick < snap.t) tick = snap.t;
     else for (let t = snap.t + 1; t <= tick; t++) advance(t, []);
     stats.snaps++;
+    if (football) {
+      const o = world.ballOffset, dx = seen.x - world.ball.x, dy = seen.y - world.ball.y, dz = seen.z - world.ball.z;
+      if (first || Math.hypot(dx, dy, dz) > SNAP_DISTANCE * 1.5) o.x = o.y = o.z = 0;    // santra gibi büyük değişiklik yumuşatılmaz
+      else { o.x += dx; o.y += dy; o.z += dz; }
+    }
     for (const [i, car] of world.cars.entries()) {
       const k = car.kart, o = car.offset, before = old[i];
       const dx = before.x - k.x, dz = before.z - k.z, dh = angDiff(before.heading, k.heading), dist = Math.hypot(dx, dz);
@@ -208,7 +228,9 @@ export function createOnlineArenaSession({ start, rtt, send, onCorrection, onSwi
       reconcile(snap);
       for (const e of snap.ev) {
         const ours = mine && (e.car === mine.id || e.other === mine.id);
-        if (SERVER_EVENTS.includes(e.type) || (e.type === 'bump' && ours)) pendingEvents.push(e);
+        // futbolda başkalarının vuruşu ve topun sekmesi de sunucudan duyulur (kendi vuruşun tahminden gelir)
+        const others = football && (e.type === 'bounce' || (e.type === 'kick' && !ours));
+        if (SERVER_EVENTS.includes(e.type) || (e.type === 'bump' && ours) || others) pendingEvents.push(e);
       }
     },
 
@@ -240,6 +262,7 @@ export function createOnlineArenaSession({ start, rtt, send, onCorrection, onSwi
       while (acc >= STEP) { beforeStep?.(world.cars); predict(bits, events); acc -= STEP; }
       const decay = Math.exp(-10 * dt);
       for (const car of world.cars) { car.offset.x *= decay; car.offset.z *= decay; car.offset.heading *= decay; }
+      if (football) { const o = world.ballOffset; o.x *= decay; o.y *= decay; o.z *= decay; }
       return events;
     },
   };

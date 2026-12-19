@@ -15,6 +15,7 @@ import { SUMO, radiusAt as sumoRadiusAt, standing as sumoStanding, createSumo, r
 import { ESCAPE, solidsOf as escapeSolids, hittersOf as escapeHitters, createEscape, resetEscape, stepEscape, createEscapeTrack } from '/shared/escape.js';
 import { PAINT, PAINT_POWERS, PAINT_HALF, shareOf, createPaint, resetPaint, stepPaint, createPaintTrack } from '/shared/paint.js';
 import { GOLD, VAULTS as GOLD_VAULTS, vaultOf, createGold, resetGold, stepGold, createGoldTrack } from '/shared/gold.js';
+import { FOOTBALL, TEAMS, createFootball, resetFootball, stepFootball, createFootballTrack, teamSize } from '/shared/football.js';
 import { createOnlineArenaSession, createWatcher, RESULT_DELAY } from './arena-net.js';
 import { vehiclePreviews, kartPictures, mapPreview } from './previews.js';
 
@@ -99,13 +100,14 @@ function createSoloSession(running) {
 }
 
 /* ===================== İz Arenası (tek başına; online oturum arena-net.js içinde) ===================== */
-const arenaTrack = createArenaTrack(), bombTrack = createBombTrack(), sumoTrack = createSumoTrack(), escapeTrack = createEscapeTrack(), paintTrack = createPaintTrack(), goldTrack = createGoldTrack();
-const kindTrack = kind => ({ bomb: bombTrack, sumo: sumoTrack, escape: escapeTrack, paint: paintTrack, gold: goldTrack })[kind] || arenaTrack;
+const arenaTrack = createArenaTrack(), bombTrack = createBombTrack(), sumoTrack = createSumoTrack(), escapeTrack = createEscapeTrack(), paintTrack = createPaintTrack(), goldTrack = createGoldTrack(), footballTrack = createFootballTrack();
+const kindTrack = kind => ({ bomb: bombTrack, sumo: sumoTrack, escape: escapeTrack, paint: paintTrack, gold: goldTrack, football: footballTrack })[kind] || arenaTrack;
 const ARENA_CARS = 8;
 const NEXT_ROUND_AFTER = 8;         // puan tablosundan bu kadar sonra sıradaki tur kendiliğinden başlar
 // kind: 'trail' (İz Arenası), 'bomb' (Bomba Parkı) ya da 'sumo'; hepsi aynı maç ve izleme düzenini kullanır
 function createArenaSession(kind = 'trail') {
   let seed = 1 + Math.floor(Math.random() * 100000);
+  if (kind === 'football') return createFootballSession(seed);
   const [create, reset, step] = kind === 'bomb' ? [createBomb, resetBomb, stepBomb] : kind === 'sumo' ? [createSumo, resetSumo, stepSumo] : kind === 'escape' ? [createEscape, resetEscape, stepEscape] : kind === 'paint' ? [createPaint, resetPaint, stepPaint] : kind === 'gold' ? [createGold, resetGold, stepGold] : [createArena, resetArena, stepArena];
   const world = create([{ name: 'Sen', vehicle: myVehicle }], ARENA_CARS, seed);
   const mine = world.cars[0];
@@ -190,9 +192,10 @@ function useSession(next) {
   document.body.classList.toggle('escape', !!next.world.escape);
   document.body.classList.toggle('paint', !!next.world.painting);
   document.body.classList.toggle('gold', !!next.world.gold);
+  document.body.classList.toggle('football', !!next.world.football);
   lavaGlow.style.opacity = '0';
   audio.setLava(0);                                  // önceki Kaçış turundan kalan gürleme susar
-  setText(el('help'), next.world.bomb ? BOMB_HELP : next.world.sumo ? SUMO_HELP : next.world.escape ? ESCAPE_HELP : next.world.painting ? PAINT_HELP : next.world.gold ? GOLD_HELP : next.arena ? ARENA_HELP : RACE_HELP);
+  setText(el('help'), next.world.bomb ? BOMB_HELP : next.world.sumo ? SUMO_HELP : next.world.escape ? ESCAPE_HELP : next.world.painting ? PAINT_HELP : next.world.gold ? GOLD_HELP : next.world.football ? FOOTBALL_HELP : next.arena ? ARENA_HELP : RACE_HELP);
   // turbo halkasının boyu deponun büyüklüğünü gösterir
   barEl.style.setProperty('--tank', (VEHICLES[type].tank / MAX_TANK).toFixed(3));
   setText(el('vehicleName'), VEHICLES[type].name.toLocaleUpperCase('tr'));
@@ -208,8 +211,9 @@ function useSession(next) {
 
 /* ===================== klavye ===================== */
 const keys = new Set();
+let ballCam = false;                // Araba Futbolu: kamera topa kilitli mi (F)
 const GAME_CODES = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
-  'Space', 'ShiftLeft', 'ShiftRight', 'KeyQ', 'KeyE', 'KeyR', 'KeyH', 'KeyM', 'Escape']);
+  'Space', 'ShiftLeft', 'ShiftRight', 'KeyQ', 'KeyE', 'KeyR', 'KeyF', 'KeyH', 'KeyM', 'Escape']);
 
 addEventListener('keydown', e => {
   if (e.target instanceof HTMLInputElement && e.target.type === 'text') {
@@ -232,6 +236,10 @@ addEventListener('keydown', e => {
   if (session.spectator && !e.repeat) {
     const direction = e.code === 'ArrowLeft' || e.code === 'KeyA' ? -1 : e.code === 'ArrowRight' || e.code === 'KeyD' ? 1 : 0;
     if (direction) { session.watchNext(direction); view.cut(); }
+  }
+  if (e.code === 'KeyF' && !e.repeat && session.world.football) {
+    ballCam = !ballCam;
+    flashText = ballCam ? 'topa kilitlendi' : 'kilit kapalı'; flashTimer = 0.9;
   }
   if (e.code === 'KeyH' && !e.repeat) togglePanel();
   if (e.code === 'KeyM' && !e.repeat) { audio.toggleMute(); showVolume(); }
@@ -384,7 +392,7 @@ async function connect() {
         onCorrection: (id, dx, dz, dh, dm) => view.shiftPrevious(id, dx, dz, dh, dm),
       };
       if (start.arena) {
-        useArena(start.bomb ? bombTrack : start.sumo ? sumoTrack : start.escape ? escapeTrack : start.paint ? paintTrack : start.gold ? goldTrack : arenaTrack);
+        useArena(start.bomb ? bombTrack : start.sumo ? sumoTrack : start.escape ? escapeTrack : start.paint ? paintTrack : start.gold ? goldTrack : start.football ? createFootballTrack(teamSize(start.roster.length)) : arenaTrack);
         useSession(createOnlineArenaSession({ ...net, onSwitch: () => view.cut() }));
       } else {
         useMap(start.map);
@@ -600,19 +608,20 @@ function onRoom(next) {
   el('itemsBox').disabled = !host || room.state === 'racing';
   el('startBtn').hidden = !host;
   el('startBtn').disabled = room.state === 'racing';
-  const tournament = room.format !== 1, ko = room.format === 'ko', bombs = room.format === 'bomb', sumo = room.format === 'sumo', escape = room.format === 'escape', paint = room.format === 'paint', gold = room.format === 'gold', arena = room.format === 'arena' || bombs || sumo || escape || paint || gold;
+  const tournament = room.format !== 1, ko = room.format === 'ko', bombs = room.format === 'bomb', sumo = room.format === 'sumo', escape = room.format === 'escape', paint = room.format === 'paint', gold = room.format === 'gold', football = room.format === 'football', arena = room.format === 'arena' || bombs || sumo || escape || paint || gold || football;
   const locked = !host || room.state === 'racing' || cupRunning();
   for (const b of el('formats').children) {
     b.setAttribute('aria-pressed', String(b.dataset.format === String(room.format)));
     b.disabled = locked;
   }
   el('mapNote').hidden = !tournament;
-  setText(el('mapNote'), bombs ? 'Bomba Parkı kendi alanında (Lunapark) oynanır' : sumo ? 'Sumo kendi platformunda oynanır' : escape ? 'Kaçış kendi yolunda oynanır' : paint ? 'Boya Meydanı kendi atölyesinde oynanır' : gold ? 'Altın Avı kendi madeninde oynanır' : arena ? 'İz Arenası kendi alanında oynanır' : ko ? 'sırayla gelir' : 'rastgele ve tekrarsız gelir');
+  setText(el('mapNote'), football ? 'Araba Futbolu kendi stadında oynanır' : bombs ? 'Bomba Parkı kendi alanında (Lunapark) oynanır' : sumo ? 'Sumo kendi platformunda oynanır' : escape ? 'Kaçış kendi yolunda oynanır' : paint ? 'Boya Meydanı kendi atölyesinde oynanır' : gold ? 'Altın Avı kendi madeninde oynanır' : arena ? 'İz Arenası kendi alanında oynanır' : ko ? 'sırayla gelir' : 'rastgele ve tekrarsız gelir');
   el('botsBox').disabled = locked;
   el('itemsBox').disabled = locked || arena;
-  setText(el('startBtn'), cupRunning() ? (room.cup.arena ? 'Sıradaki tur' : 'Sıradaki yarış') : bombs ? 'Bomba maçını başlat' : sumo ? 'Sumo maçını başlat' : escape ? 'Kaçış maçını başlat' : paint ? 'Boya maçını başlat' : gold ? 'Altın maçını başlat' : arena ? 'Arena maçını başlat' : ko ? 'Elemeyi başlat' : tournament ? 'Turnuvayı başlat' : 'Yarışı başlat');
+  setText(el('startBtn'), cupRunning() ? (room.cup.arena ? 'Sıradaki tur' : 'Sıradaki yarış') : football ? 'Futbol maçını başlat' : bombs ? 'Bomba maçını başlat' : sumo ? 'Sumo maçını başlat' : escape ? 'Kaçış maçını başlat' : paint ? 'Boya maçını başlat' : gold ? 'Altın maçını başlat' : arena ? 'Arena maçını başlat' : ko ? 'Elemeyi başlat' : tournament ? 'Turnuvayı başlat' : 'Yarışı başlat');
   showMap(tournament ? null : room.map, locked || tournament);
-  setText(el('lobbyStatus'), cupRunning() && room.cup.arena ? `${room.cup.bomb ? 'Bomba' : room.cup.sumo ? 'Sumo' : room.cup.escape ? 'Kaçış' : room.cup.paint ? 'Boya' : room.cup.gold ? 'Altın' : 'Arena'} maçı sürüyor (tur ${room.cup.race}) — sıradaki turda sen de varsın.`
+  setText(el('lobbyStatus'), cupRunning() && room.cup.football ? 'Futbol maçı sürüyor — bir sonrakinde sen de varsın.'
+    : cupRunning() && room.cup.arena ? `${room.cup.bomb ? 'Bomba' : room.cup.sumo ? 'Sumo' : room.cup.escape ? 'Kaçış' : room.cup.paint ? 'Boya' : room.cup.gold ? 'Altın' : 'Arena'} maçı sürüyor (tur ${room.cup.race}) — sıradaki turda sen de varsın.`
     : cupRunning() && room.cup.ko ? `Eleme sürüyor (yarış ${room.cup.race}/${room.cup.total}) — ${racingInKo() ? 'sıradaki yarışta sen de varsın.' : 'yarışlar başlayınca izlersin.'}`
     : cupRunning() ? `Turnuva sürüyor (yarış ${room.cup.race}/${room.cup.total}) — sıradaki yarışta sen de varsın.`
     : room.state === 'racing' ? 'Yarış sürüyor — bir sonrakinde sen de varsın.'
@@ -644,10 +653,11 @@ el('sumoBtn').addEventListener('click', e => { e.currentTarget.blur(); startAren
 el('escapeBtn').addEventListener('click', e => { e.currentTarget.blur(); startArena('escape'); });
 el('paintBtn').addEventListener('click', e => { e.currentTarget.blur(); startArena('paint'); });
 el('goldBtn').addEventListener('click', e => { e.currentTarget.blur(); startArena('gold'); });
+el('footballBtn').addEventListener('click', e => { e.currentTarget.blur(); startArena('football'); });
 el('startBtn').addEventListener('click', e => { e.currentTarget.blur(); audio.unlock(); socket.emit('start'); });
 el('formats').addEventListener('click', e => {
   const button = e.target.closest('button');
-  if (button) { button.blur(); const value = button.dataset.format; socket.emit('setFormat', ['ko', 'arena', 'bomb', 'sumo', 'escape', 'paint', 'gold'].includes(value) ? value : Number(value)); }
+  if (button) { button.blur(); const value = button.dataset.format; socket.emit('setFormat', ['ko', 'arena', 'bomb', 'sumo', 'escape', 'paint', 'gold', 'football'].includes(value) ? value : Number(value)); }
 });
 el('botsBox').addEventListener('change', e => socket.emit('setBots', e.target.checked));
 el('itemsBox').addEventListener('change', e => socket.emit('setItems', e.target.checked));
@@ -884,6 +894,7 @@ function handleRaceEvent(ev) {
 let flashText = '', flashTimer = 0;
 function handleEvents(events) {
   for (const ev of events) {
+    if (session.world.football && handleFootballEvent(ev)) continue;
     if (ev.type === 'arenaOver') { audio.roundEnd(ev.winner === session.mine?.id); continue; }
     if (session.world.bomb && handleBombEvent(ev)) continue;
     if (session.world.sumo && handleSumoEvent(ev)) continue;
@@ -1000,7 +1011,7 @@ function updateHud(dt) {
   const t = kart.startClock, go = goTime();
   let cd = '', cls = '';
   if (screen === 'game') {
-    if (t < 0) { cd = session.arena ? `TUR ${arenaMatch().round}` : 'HAZIR'; cls = 'small'; }
+    if (t < 0) { cd = session.arena && !session.world.football ? `TUR ${arenaMatch().round}` : 'HAZIR'; cls = 'small'; }
     else if (t < go) cd = String(3 - Math.floor(t / START.stepSec));
     else if (t < go + 0.8) { cd = 'GO!'; cls = 'go'; }
   }
@@ -1017,6 +1028,7 @@ function updateHud(dt) {
   if (session.world.escape) { updateEscapeFeel(dt); updateEscapeHud(); updateArenaMatch(); return; }
   if (session.world.painting) { updatePaintFeel(dt); updatePaintHud(); updateArenaMatch(); return; }
   if (session.world.gold) { updateGoldFeel(dt); updateGoldHud(); updateArenaMatch(); return; }
+  if (session.world.football) { updateFootballHud(); return; }
   if (session.arena) { updateArenaFeel(dt); updateArenaHud(); updateArenaMatch(); return; }
   const closing = screen === 'game' ? nearCrossing(kart) : null;
   if (closing) {
@@ -1686,6 +1698,126 @@ function drawGoldMap() {
   mapCtx.restore();
 }
 
+/* ===================== Araba Futbolu ===================== */
+const FOOTBALL_HELP = 'Topu karşı kaleye sok · W gaz · S fren · A D / ← → dönüş · Space drift · E zıpla · Shift turbo · Q geriye bak · F topa kilitlen · R baştan · M ses · H panel · Esc menü';
+function handleFootballEvent(ev) {
+  const mine = ev.car === session.me.id, k = session.me.kart;
+  // uzaktaki sesler kısık
+  const near = ev.x === undefined ? 1 : clamp(1 - Math.hypot(ev.x - k.x, ev.z - k.z) / 90, 0, 1);
+  if (ev.type === 'kick') {
+    audio.kickBall(ev.strength, mine ? 1 : near);
+    if (mine && ev.strength > 12) view.shake(Math.min(0.45, ev.strength / 60));
+    if (ev.turbo) view.powerBurst(ev.x, ev.z, '#ffe14a', 0.3);
+    return true;
+  }
+  if (ev.type === 'bounce') { const b = session.world.ball; audio.ballBounce(ev.strength, clamp(1 - Math.hypot(b.x - k.x, b.z - k.z) / 90, 0, 1)); return true; }
+  if (ev.type === 'wallHit') { if (mine) audio.onEvent({ type: 'wall', strength: ev.strength }, true); return true; }
+  if (ev.type === 'jump') { if (mine) audio.carJump(); return true; }
+  if (ev.type === 'golden') { audio.whistle(); flashText = ''; return true; }
+  if (ev.type === 'fullTime') { audio.whistle(); audio.roundEnd(ev.winner === session.me.team); return true; }
+  if (ev.type === 'goal') {
+    audio.goalHorn(ev.team === session.me.team);
+    view.powerBurst(ev.x, ev.z, hex(TEAMS[ev.team].color), 1.1);
+    view.shake(0.6);
+    return true;
+  }
+  return false;
+}
+function createFootballSession(seed) {
+  const world = createFootball([{ name: 'Sen', vehicle: myVehicle }], 6, seed);
+  const mine = world.cars[0];
+  let acc = 0;
+  return {
+    online: false, arena: true, world, mine, cfg: soloCfg, offset: null, endedAt: null, overFor: 0,
+    get running() { return this.overFor < RESULT_DELAY; },
+    get me() { return mine; },
+    spectator: false,
+    get alpha() { return acc / STEP; },
+    order: () => world.cars,
+    raceTime: () => FOOTBALL.time - world.clock,
+    watchNext() {},
+    restart() { resetFootball(world, ++seed); acc = 0; this.overFor = 0; },
+    update(dt, input, beforeStep) {
+      const events = [];
+      acc += dt;
+      while (acc >= STEP) {
+        beforeStep(world.cars);
+        events.push(...stepFootball(world, { [mine.id]: input }, STEP, soloCfg));
+        acc -= STEP;
+      }
+      if (world.over) this.overFor += dt;
+      return events;
+    },
+  };
+}
+// maç sonu: kazanan takım ve iki takımın oyuncuları
+function showFootballResults() {
+  const { world, mine } = session;
+  const side = mine?.team ?? 0, first = world.winner ?? 0;
+  setText(el('resTitle'), world.winner === null ? 'BERABERE' : world.winner === mine?.team ? 'MAÇI KAZANDINIZ!' : `${TEAMS[world.winner].name.toLocaleUpperCase('tr')} TAKIM KAZANDI`);
+  el('podium').hidden = true; el('standTable').hidden = true; el('resTable').hidden = true;
+  el('cupTable').innerHTML = '<tr><th>Takım</th><th>Oyuncular</th><th>Gol</th></tr>' + [first, 1 - first].map(team =>
+    `<tr class="${team === side && mine ? 'me' : ''}"><td><i style="background:${hex(TEAMS[team].color)}"></i>${TEAMS[team].name}</td><td>${world.cars.filter(c => c.team === team).map(c => esc(c.name)).join(', ') || '–'}</td><td>${world.score[team]}</td></tr>`).join('');
+  el('cupTable').hidden = false;
+  const note = el('recordNote');
+  note.className = 'cup';
+  setText(note, world.golden ? 'Altın golle bitti' : '');
+  if (session.online) updateResultButtons();
+  else setText(el('again'), 'Yeni maç (Enter)');
+  resultsEl.classList.add('enter');
+  setTimeout(() => resultsEl.classList.remove('enter'), 1200);
+  resultsEl.hidden = false;
+}
+function updateFootballHud() {
+  const { world } = session;
+  const rows = TEAMS.map((t, i) => `<li class="${i === session.me.team ? 'me' : ''}" style="--car:${hex(t.color)}"><i></i><span class="who">${t.name}</span><b class="pct">${world.score[i]}</b></li>`).join('');
+  const left = Math.ceil(world.clock), time = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
+  const board = `<b>${world.golden ? 'ALTIN GOL' : time}<small>${world.golden ? 'ilk golü atan kazanır' : 'kalan süre'}</small></b><ol>${rows}</ol>`;
+  // son 10 saniyede tik
+  const tick = !world.golden && !world.over && world.celebrate <= 0 && world.time > 0 && left <= 10 && left > 0;
+  if (tick && left !== session.lastTick) { session.lastTick = left; audio.countTick(left); }
+  if ((world.over || session.ended) && screen === 'game' && resultsEl.hidden && session.overFor >= RESULT_DELAY) showFootballResults();
+  if (board !== scoreHtml) { scoreHtml = board; el('arenaScore').innerHTML = board; }
+  el('itemSlot').hidden = true;
+  let html = '';
+  if (screen !== 'game') html = '';
+  else if (pending && askText(pending.action)) html = `<span style="color:var(--yellow)">${askText(pending.action)}</span>`;
+  else if (world.over) html = resultsEl.hidden ? '<span style="color:#ffd23f">MAÇ BİTTİ!</span>' : '';
+  else if (world.golden && world.time < 2.5 && world.time > 0) html = '<span style="color:#ffd23f">ALTIN GOL!</span><small>ilk golü atan kazanır</small>';
+  else if (world.celebrate > 0) html = `<span style="color:${hex(TEAMS[world.lastGoal].color)}">GOL!</span><small>${TEAMS[world.lastGoal].name} takım</small>`;
+  else if (world.time > 0 && world.time < 2.5 && world.clock > FOOTBALL.time - 3) html = '<span style="color:#ffc928">TOPU KALEYE SOK!</span><small>karşı kale senin hedefin · E zıpla</small>';
+  else if (session.spectator) html = `<span style="color:#fff">İZLİYORSUN: ${esc(session.me.name)}</span><small>← → başka araç</small>`;
+  else if (flashTimer > 0) html = `<span style="color:#ffd23f">${flashText.toLocaleUpperCase('tr')}</span>`;
+  else if (session.me.kart.bigActive) html = '<span style="color:var(--accent)">TURBO!</span>';
+  if (statusEl.dataset.html !== html) { statusEl.dataset.html = html; statusEl.innerHTML = html; }
+  glitch.update(0, 0);
+}
+function drawFootballMap() {
+  const world = session.world, flip = session.me.team === 1, k = flip ? -mapView.k : mapView.k, s = Math.abs(k), X = x => mapView.ox + x * k, Y = z => mapView.oz + z * k;
+  const { corner, goalHalf, goalDepth } = FOOTBALL, { halfW: w, halfL: l } = world.field;
+  mapCtx.clearRect(0, 0, mapCanvas.width, mapCanvas.height);
+  mapCtx.save();
+  mapCtx.beginPath(); mapCtx.roundRect(mapView.ox - w * s, mapView.oz - l * s, 2 * w * s, 2 * l * s, corner * s);
+  mapCtx.fillStyle = '#3f9b46'; mapCtx.fill(); mapCtx.strokeStyle = '#ffffff'; mapCtx.lineWidth = 3; mapCtx.stroke();
+  mapCtx.beginPath(); mapCtx.moveTo(X(-w), Y(0)); mapCtx.lineTo(X(w), Y(0)); mapCtx.stroke();
+  for (const side of [-1, 1]) {
+    mapCtx.fillStyle = hex(TEAMS[side < 0 ? 0 : 1].color);
+    mapCtx.fillRect(mapView.ox - goalHalf * s, Math.min(Y(side * l), Y(side * (l + goalDepth))), 2 * goalHalf * s, goalDepth * s);
+  }
+  for (const car of world.cars) {
+    const p = car.kart;
+    mapCtx.save();
+    mapCtx.translate(X(p.x), Y(p.z));
+    mapCtx.rotate(Math.atan2(-Math.cos(p.heading), -Math.sin(p.heading)) + (flip ? Math.PI : 0));
+    mapCtx.beginPath(); mapCtx.moveTo(14, 0); mapCtx.lineTo(-9, 9); mapCtx.lineTo(-4, 0); mapCtx.lineTo(-9, -9); mapCtx.closePath();
+    mapCtx.fillStyle = hex(car.color); mapCtx.strokeStyle = '#10141e'; mapCtx.lineWidth = 3; mapCtx.stroke(); mapCtx.fill();
+    mapCtx.restore();
+  }
+  mapCtx.beginPath(); mapCtx.arc(X(world.ball.x), Y(world.ball.z), 8, 0, Math.PI * 2);
+  mapCtx.fillStyle = '#ffffff'; mapCtx.strokeStyle = '#10141e'; mapCtx.lineWidth = 3; mapCtx.fill(); mapCtx.stroke();
+  mapCtx.restore();
+}
+
 // galibiyetler dolu / boş noktalarla
 const pips = (wins, target) => `<span class="pips">${'<u class="on"></u>'.repeat(wins)}${'<u></u>'.repeat(target - wins)}</span>`;
 let scoreHtml = '';
@@ -1769,6 +1901,8 @@ function drawMapBase() {
   if (track.sumo) { drawSumoBase(); return; }
   if (track.escape) { mapBase.getContext('2d').clearRect(0, 0, mapBase.width, mapBase.height); mapView = { k: 1, ox: 0, oz: 0 }; return; }
   if (track.gold) { const { width: w, height: h } = mapBase; mapBase.getContext('2d').clearRect(0, 0, w, h); mapView = { k: (Math.min(w, h) / 2 - 8) / GOLD.half, ox: w / 2, oz: h / 2 }; return; }
+  // saha: hücum yönü (+z) yukarıda görünsün diye ölçek eksi
+  if (track.football) { const { width: w, height: h } = mapBase; mapBase.getContext('2d').clearRect(0, 0, w, h); mapView = { k: -(h / 2 - 6) / (track.field.halfL + FOOTBALL.goalDepth), ox: w / 2, oz: h / 2 }; return; }
   if (track.paint) { const { width: w, height: h } = mapBase; mapBase.getContext('2d').clearRect(0, 0, w, h); mapView = { k: (Math.min(w, h) / 2 - 8) / PAINT_HALF, ox: w / 2, oz: h / 2 }; return; }
   if (track.arena) { drawArenaBase(); return; }
   let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
@@ -2025,6 +2159,7 @@ function drawEscapeMap() {
 }
 function drawMinimap() {
   if (session.world.escape) { drawEscapeMap(); return; }
+  if (session.world.football) { drawFootballMap(); return; }
   mapCtx.clearRect(0, 0, mapCanvas.width, mapCanvas.height);
   mapCtx.drawImage(mapBase, 0, 0);
   if (session.world.painting) drawPaintMap();
@@ -2051,26 +2186,50 @@ function drawMinimap() {
   }
 }
 
+/* ===================== donma kaydı ===================== */
+// Ekran 0,25 sn'den uzun donarsa o karenin dökümü saklanır (konsol ve localStorage 'kartProto.hitches'):
+// sim / draw / hud oyunun harcadığı süre (ms); gap büyük ama bunlar küçükse donma oyun kodunun dışındadır
+let work = { sim: 0, draw: 0, hud: 0, events: '' }, programs = 0, wasHidden = false;
+document.addEventListener('visibilitychange', () => { wasHidden = true; });
+function noteHitch(gap) {
+  const count = view.renderer.info.programs?.length ?? 0, added = count - programs;
+  programs = count;
+  if (screen !== 'game' || wasHidden || document.hidden) { wasHidden = false; return; }
+  if (gap < 250 || session.raceTime() <= 0) return;
+  const hit = { at: new Date().toLocaleTimeString('tr'), gap: Math.round(gap), ...work, shaders: added, tier: quality.tier,
+    mode: track.id, online: !!session.online };
+  console.warn('donma', JSON.stringify(hit));
+  let list = [];
+  try { list = JSON.parse(store.get('kartProto.hitches')) || []; } catch (e) { /* boş liste */ }
+  store.set('kartProto.hitches', JSON.stringify([...list, hit].slice(-20)));
+}
+
 /* ===================== oyun döngüsü ===================== */
 let last = performance.now();
 function frame(now) {
+  noteHitch(now - last);                              // bir önceki karenin süresi
   if (screen === 'game') quality.frame((now - last) / 1000);
   const dt = Math.min(0.1, Math.max(0, (now - last) / 1000));
   last = now;
   const input = readInput();
   const frozen = !!reconnecting && session.online;   // bağlantı yokken yarış ekranı donar
-  handleEvents(frozen ? [] : session.update(dt, input, view.snapshot));
+  const t0 = performance.now(), events = frozen ? [] : session.update(dt, input, view.snapshot);
+  handleEvents(events);
+  const t1 = performance.now();
   view.render({
     cars: session.world.cars, me: session.me, alpha: session.alpha, dt,
     items: session.world.items,
     arena: session.arena ? session.world : null,
     steer: input.steer, maxSpeed: vehicleCfg(session.cfg, session.me.kart.vehicle).maxSpeed, offset: session.offset,
     lookBack: screen === 'game' && keys.has('KeyQ'),     // yalnızca kamera: sunucuya gitmez
+    focus: screen === 'game' && ballCam && session.world.football ? session.world.ball : null,
   });
+  const t2 = performance.now();
   updateHud(dt);
   audio.update(session.arena ? session.world.cars.filter(c => !c.out) : session.world.cars, session.me, input, screen === 'game' && session.running && !frozen);
   drawMinimap();
   updatePerf(now);
+  work = { sim: Math.round(t1 - t0), draw: Math.round(t2 - t1), hud: Math.round(performance.now() - t2), events: [...new Set(events.map(e => e.type))].join() };
   requestAnimationFrame(frame);
 }
 

@@ -1,5 +1,9 @@
 // Harita temalarının renkleri. Yalnızca görünüm.
 export const THEMES = {
+  football: {                                              // Araba Futbolu: projektörlü gece stadyumu (saha aydınlık kalır)
+    sky: { top: 0x05071c, mid: 0x131a4a, low: 0x33326e, cloud: null },
+    ground: ['#232a4e', '#20274a'], bounce: 0x5a68b0, sun: 0xfff6e0, ambient: 0xe4ecff,
+  },
   gold: {                                                  // Altın Avı: maden ocağı (loş, fenerli)
     sky: { top: 0x1c1410, mid: 0x3a2a20, low: 0x5a4030, cloud: null },
     ground: ['#4a3a30', '#45362c'], bounce: 0x8a5a30, sun: 0xffd9a0, ambient: 0xffe2c0,

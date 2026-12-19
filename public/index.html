@@ -100,6 +100,7 @@
   #paintBar.hurry { animation: paintHurry .5s ease-in-out infinite alternate; }
   @keyframes paintHurry { to { transform: translateX(-50%) scale(1.05); border-color: #ff5ac8; } }
   body.paint #status, body.gold #status { top: calc(9% + 18px); }
+  body.football #arenaBox { display: none; }
   #arenaScore .pct { font-size: 12px; min-width: 32px; text-align: right; font-variant-numeric: tabular-nums; }
   #bar.filling { --empty: #b9e0ff; }
   #bar.active { --color: var(--orange); animation: pulse .25s infinite alternate; }
@@ -429,7 +430,7 @@
         </div>
       </div>
       <div class="solo">
-        <div class="soloBtns"><button id="soloBtn">Tek başına antrenman</button><button id="arenaBtn">İz Arenası (deneme)</button><button id="bombBtn">Bomba Parkı (deneme)</button><button id="sumoBtn">Sumo (deneme)</button><button id="escapeBtn">Kaçış (deneme)</button><button id="paintBtn">Boya Meydanı (deneme)</button><button id="goldBtn">Altın Avı (deneme)</button></div>
+        <div class="soloBtns"><button id="soloBtn">Tek başına antrenman</button><button id="arenaBtn">İz Arenası (deneme)</button><button id="bombBtn">Bomba Parkı (deneme)</button><button id="sumoBtn">Sumo (deneme)</button><button id="escapeBtn">Kaçış (deneme)</button><button id="paintBtn">Boya Meydanı (deneme)</button><button id="goldBtn">Altın Avı (deneme)</button><button id="footballBtn">Araba Futbolu (deneme)</button></div>
         <label class="opt"><input type="checkbox" id="soloItemsBox" checked> Tek başına modda eşyalar açık</label>
         <label class="opt">Grafik <select id="graphicsSel"><option value="auto">Otomatik</option><option value="high">Yüksek</option><option value="medium">Orta</option><option value="low">Düşük</option><option value="lowest">En düşük</option></select></label>
         <details id="gpuNote" hidden><summary>Oyun dahili ekran kartında çalışıyor, FPS düşük olabilir</summary>
@@ -454,7 +455,7 @@
         <div class="vehicles" role="group" aria-label="Araç seçimi"></div>
         <h2>Yarış tipi</h2>
         <div id="formats" role="group" aria-label="Yarış tipi">
-          <button type="button" data-format="1">Tek yarış</button><button type="button" data-format="3">3 yarış</button><button type="button" data-format="5">5 yarış</button><button type="button" data-format="7">7 yarış</button><button type="button" data-format="ko">Eleme</button><button type="button" data-format="arena">İz Arenası</button><button type="button" data-format="bomb">Bomba Parkı</button><button type="button" data-format="sumo">Sumo</button><button type="button" data-format="escape">Kaçış</button><button type="button" data-format="paint">Boya Meydanı</button><button type="button" data-format="gold">Altın Avı</button>
+          <button type="button" data-format="1">Tek yarış</button><button type="button" data-format="3">3 yarış</button><button type="button" data-format="5">5 yarış</button><button type="button" data-format="7">7 yarış</button><button type="button" data-format="ko">Eleme</button><button type="button" data-format="arena">İz Arenası</button><button type="button" data-format="bomb">Bomba Parkı</button><button type="button" data-format="sumo">Sumo</button><button type="button" data-format="escape">Kaçış</button><button type="button" data-format="paint">Boya Meydanı</button><button type="button" data-format="gold">Altın Avı</button><button type="button" data-format="football">Araba Futbolu</button>
         </div>
         <h2>Harita <small id="mapNote" hidden>rastgele ve tekrarsız gelir</small></h2>
         <div class="maps" role="group" aria-label="Harita seçimi"></div>
