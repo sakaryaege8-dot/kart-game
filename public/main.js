@@ -43,6 +43,7 @@ const quality = createQuality({ apply: view.setQuality, weak: weakGpu, choice: s
 el('graphicsSel').value = quality.mode;
 el('graphicsSel').addEventListener('change', e => { quality.choose(e.target.value); store.set('kartProto.graphics', quality.mode); e.target.blur(); });
 el('gpuNote').hidden = !weakGpu;
+el('gpuHint').hidden = !weakGpu;
 setText(el('gpuName'), gpu);
 // görünümü ve küçük haritayı verilen haritaya geçirir (ardından yeni oturum kurulmalı)
 function useMap(id) {
@@ -218,7 +219,8 @@ const GAME_CODES = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDow
 addEventListener('keydown', e => {
   if (e.target instanceof HTMLInputElement && e.target.type === 'text') {
     // davetle gelen oyuncu adını yazıp Enter'a basınca da odaya katılır
-    if (e.code === 'Enter') { e.preventDefault(); (e.target.id === 'codeInput' || invited ? el('joinBtn') : el('createBtn')).click(); }
+    if (e.code === 'Enter') { e.preventDefault(); if (e.target.id === 'codeInput' || invited) el('joinBtn').click(); else openView('friends', 'createBtn'); }
+    if (e.code === 'Escape' && screen === 'menu') { e.target.blur(); goBack(); }
     return;
   }
   // arenanın puan tablosunda Enter sıradaki tura geçer
@@ -227,6 +229,7 @@ addEventListener('keydown', e => {
     if (!e.repeat) { if (!session.online) restartSolo(); else if (!el('again').disabled) socket.emit('start'); }
     return;
   }
+  if (e.code === 'Escape' && screen === 'menu') { goBack(); return; }
   if (!GAME_CODES.has(e.code) || screen !== 'game') return;
   e.preventDefault();
   // kaydırıcı/buton odaktaysa oklar ve Space onları değiştirmesin
@@ -287,6 +290,20 @@ function showScreen(name) {
   if (name !== 'game') { keys.clear(); resultsEl.hidden = true; }
 }
 function setMenuError(text) { el('menuError').textContent = text || ''; }
+/* ---------- ana menünün ekranları: 'home', 'friends', 'solo', 'settings' ---------- */
+// Geri (ve Esc): bir üst ekran ve oradayken odaklanacak düğme
+const BACK = { friends: ['home', 'friendsBtn'], solo: ['home', 'aloneBtn'], settings: ['home', 'settingsBtn'], race: ['solo', 'soloBtn'] };
+const goBack = () => { const to = BACK[menuBox.dataset.view]; if (to) openView(...to); };
+const menuBox = el('menu').querySelector('.menubox');
+function showView(name) {
+  if (menuBox.dataset.view === name) return;
+  menuBox.dataset.view = name;
+  for (const view of menuBox.querySelectorAll('.view')) view.hidden = view.dataset.view !== name;
+  setMenuError('');
+  menuBox.scrollTop = 0;
+}
+// klavyeyle gezen oyuncu yeni ekranın ilk düğmesinden devam eder
+const openView = (name, focus) => { showView(name); el(focus).focus({ preventScroll: true }); };
 
 // odadan isteyerek çıkış: saklanan yer de bırakılır
 function leaveRoom() {
@@ -316,7 +333,9 @@ function pickVehicle(type) {
 }
 function showVehicle() {
   for (const b of document.querySelectorAll('.vehicle')) b.setAttribute('aria-pressed', String(b.dataset.type === myVehicle));
+  showGarage?.();
 }
+let showGarage = null;                  // ana menünün sağındaki büyük araç (aşağıda kurulur)
 const MAX_TANK = Math.max(...Object.values(VEHICLES).map(v => v.tank));
 {
   // özellik çubukları VEHICLES tablosundan hesaplanır
@@ -334,6 +353,16 @@ const MAX_TANK = Math.max(...Object.values(VEHICLES).map(v => v.tank));
       if (button) { button.blur(); pickVehicle(button.dataset.type); }
     });
   }
+  // ana menü: büyük resim, oklarla değişir
+  const types = Object.keys(VEHICLES), large = kartPictures(types.map(type => ({ color: 0xff8a1f, type })), 900, 585);
+  showGarage = () => {
+    const v = VEHICLES[myVehicle];
+    el('garageImg').src = large[types.indexOf(myVehicle)];
+    setText(el('garageName'), v.name);
+    el('garageStats').innerHTML = stats.map(([label, f], i) => `<span>${label}<i><u style="width:${Math.round(30 + 70 * (f(v) - min[i]) / (max[i] - min[i]))}%"></u></i></span>`).join('');
+  };
+  for (const arrow of el('garage').querySelectorAll('.arrow')) arrow.addEventListener('click', () =>
+    pickVehicle(types[(types.indexOf(myVehicle) + Number(arrow.dataset.step) + types.length) % types.length]));
   showVehicle();
 }
 
@@ -362,7 +391,7 @@ function pickMap(id, inLobby) {
   store.set('kartProto.map', myMap);
   if (inLobby) { socket.emit('setMap', myMap); return; } // görünüm sunucu onaylayınca değişir
   showMap(myMap);
-  if (useMap(myMap)) useSession(createSoloSession(false));
+  // arkadaki sahne burada yeniden kurulmaz (1-2 sn donduruyordu): harita yarış başlarken yüklenir
 }
 for (const box of document.querySelectorAll('.maps')) {
   box.innerHTML = Object.entries(MAPS).map(([id, m]) => `<button type="button" class="map" data-map="${id}">${mapPreview(trackFor(id))}${m.name}</button>`).join('');
@@ -576,10 +605,12 @@ function showInvite(code) {
   invited = !!code;
   const note = el('inviteNote');
   note.hidden = !invited;
-  note.parentElement.classList.toggle('invited', invited);
-  note.textContent = invited ? `${code} odasına davet edildin. Takma adını yazıp Katıl'a bas.` : '';
+  menuBox.classList.toggle('invited', invited);
+  note.textContent = invited ? `${code} odasına davet edildin. Takma adını yazıp Odaya katıl'a bas.` : '';
   el('joinBtn').classList.toggle('primary', invited);
   el('createBtn').classList.toggle('primary', !invited);
+  el('inviteJoinBtn').hidden = !invited;
+  if (invited) showView('home');
 }
 function readInvite() {
   const url = new URL(location.href);
@@ -591,7 +622,7 @@ function readInvite() {
   if (!/^[A-Z0-9]{5}$/.test(code)) { setMenuError('Davet linki hatalı. Oda kodunu elle yazabilirsin.'); return; }
   codeInput.value = code;
   showInvite(code);
-  nameInput.focus();
+  nameInput.focus({ preventScroll: true });   // dar pencerede davet notu yukarıda kalsın
 }
 
 function onRoom(next) {
@@ -614,8 +645,24 @@ function onRoom(next) {
     b.setAttribute('aria-pressed', String(b.dataset.format === String(room.format)));
     b.disabled = locked;
   }
+  const racing = !arena;                              // yarış (tek, seri, eleme) mi, ayrı bir oyun mu
+  if (racing) raceFormat = room.format;
+  for (const b of el('modes').children) {
+    b.setAttribute('aria-pressed', String(b.dataset.mode === (racing ? 'race' : room.format)));
+    b.disabled = locked;
+  }
+  // seçili oyunun adı, resmi ve açıklaması tek başına ekranındaki kartından gelir
+  const gameId = racing ? 'race' : room.format, card = el(gameId === 'race' ? 'soloBtn' : `${gameId}Btn`);
+  el('gameArt').src = `/modes/art-${gameId}.jpg`;
+  setText(el('gameName'), card.querySelector('b').textContent);
+  setText(el('gameDesc'), card.querySelector('small').textContent);
+  el('changeGame').hidden = locked;
+  // odayı kuran önce oyunu seçer (kartlar açık), sonra ayar ekranına geçer
+  if (locked) pickGame(false);
+  else if (host && previous?.code !== room.code) pickGame(true);
+  else pickGame(!el('modes').hidden);
   el('mapNote').hidden = !tournament;
-  setText(el('mapNote'), football ? 'Araba Futbolu kendi stadında oynanır' : bombs ? 'Bomba Parkı kendi alanında (Lunapark) oynanır' : sumo ? 'Sumo kendi platformunda oynanır' : escape ? 'Kaçış kendi yolunda oynanır' : paint ? 'Boya Meydanı kendi atölyesinde oynanır' : gold ? 'Altın Avı kendi madeninde oynanır' : arena ? 'İz Arenası kendi alanında oynanır' : ko ? 'sırayla gelir' : 'rastgele ve tekrarsız gelir');
+  setText(el('mapNote'), ko ? 'sırayla gelir' : 'rastgele ve tekrarsız gelir');
   el('botsBox').disabled = locked;
   el('itemsBox').disabled = locked || arena;
   setText(el('startBtn'), cupRunning() ? (room.cup.arena ? 'Sıradaki tur' : 'Sıradaki yarış') : football ? 'Futbol maçını başlat' : bombs ? 'Bomba maçını başlat' : sumo ? 'Sumo maçını başlat' : escape ? 'Kaçış maçını başlat' : paint ? 'Boya maçını başlat' : gold ? 'Altın maçını başlat' : arena ? 'Arena maçını başlat' : ko ? 'Elemeyi başlat' : tournament ? 'Turnuvayı başlat' : 'Yarışı başlat');
@@ -632,10 +679,11 @@ function onRoom(next) {
   const sittingOut = room.state === 'racing' && room.players.find(p => p.id === room.youId)?.car === null && !((session.spectator || (session.arena && !session.mine)) && !session.ended);
   const inRace = session.online && screen === 'game' && !reconnecting && !sittingOut;
   if (!inRace) {
-    if (useMap(room.map)) useSession(createSoloSession(false)); // lobinin arkasında seçili harita görünür
+    // lobide harita seçmek sahneyi yeniden kurmaz (donma olmasın); yalnızca ayrı bir oyundan dönülünce yarış pisti yüklenir
+    if (track.arena && useMap(room.map)) useSession(createSoloSession(false));
     if (screen !== 'lobby') showScreen('lobby');
   }
-  else if (room.state === 'lobby') { useMap(room.map); useSession(createSoloSession(false)); showScreen('lobby'); }
+  else if (room.state === 'lobby') { if (track.arena) useMap(room.map); useSession(createSoloSession(false)); showScreen('lobby'); }
   else if (previous?.state !== room.state || previous?.hostId !== room.hostId) updateResultButtons();
   if (inRace && !resultsEl.hidden) updateCupResults();
   updateHostButtons();
@@ -646,7 +694,13 @@ el('joinBtn').addEventListener('click', () => {
   if (codeInput.value.trim().length !== 5) { setMenuError('Oda kodu 5 karakter olmalı.'); return; }
   enterRoom('join', { name: nameInput.value, code: codeInput.value });
 });
-el('soloBtn').addEventListener('click', e => { e.currentTarget.blur(); startSolo(); });
+el('friendsBtn').addEventListener('click', () => openView('friends', 'createBtn'));
+el('aloneBtn').addEventListener('click', () => openView('solo', 'soloBtn'));
+for (const back of menuBox.querySelectorAll('.back')) back.addEventListener('click', goBack);
+el('settingsBtn').addEventListener('click', () => openView('settings', 'graphicsSel'));
+el('inviteJoinBtn').addEventListener('click', () => el('joinBtn').click());
+el('soloBtn').addEventListener('click', () => openView('race', 'raceGoBtn'));
+el('raceGoBtn').addEventListener('click', e => { e.currentTarget.blur(); startSolo(); });
 el('arenaBtn').addEventListener('click', e => { e.currentTarget.blur(); startArena(); });
 el('bombBtn').addEventListener('click', e => { e.currentTarget.blur(); startArena('bomb'); });
 el('sumoBtn').addEventListener('click', e => { e.currentTarget.blur(); startArena('sumo'); });
@@ -655,9 +709,26 @@ el('paintBtn').addEventListener('click', e => { e.currentTarget.blur(); startAre
 el('goldBtn').addEventListener('click', e => { e.currentTarget.blur(); startArena('gold'); });
 el('footballBtn').addEventListener('click', e => { e.currentTarget.blur(); startArena('football'); });
 el('startBtn').addEventListener('click', e => { e.currentTarget.blur(); audio.unlock(); socket.emit('start'); });
+// lobide oyun kartlarını açar / kapatır
+function pickGame(open) {
+  el('modes').hidden = !open;
+  el('gameRow').hidden = open;
+  el('changeGame').setAttribute('aria-expanded', String(open));
+  el('raceOpts').hidden = open || !el('modes').querySelector('[data-mode="race"][aria-pressed="true"]');
+  el('startBtn').hidden = open || !isHost();       // oyun seçilirken başlatma düğmesi görünmez
+  if (open && isHost()) setText(el('lobbyStatus'), 'Önce bir oyun seç.');
+}
+el('changeGame').addEventListener('click', () => { pickGame(true); el('modes').querySelector('[aria-pressed="true"]')?.focus({ preventScroll: true }); });
+// yarış tipi ve oyun kartları aynı ayarı (format) değiştirir; "Yarış" kartı en son seçilen yarış tipine döner
+let raceFormat = 1;
+const sendFormat = value => socket.emit('setFormat', ['ko', 'arena', 'bomb', 'sumo', 'escape', 'paint', 'gold', 'football'].includes(value) ? value : Number(value));
 el('formats').addEventListener('click', e => {
   const button = e.target.closest('button');
-  if (button) { button.blur(); const value = button.dataset.format; socket.emit('setFormat', ['ko', 'arena', 'bomb', 'sumo', 'escape', 'paint', 'gold', 'football'].includes(value) ? value : Number(value)); }
+  if (button) { button.blur(); sendFormat(button.dataset.format); }
+});
+el('modes').addEventListener('click', e => {
+  const button = e.target.closest('button');
+  if (button) { button.blur(); sendFormat(button.dataset.mode === 'race' ? String(raceFormat) : button.dataset.mode); pickGame(false); }
 });
 el('botsBox').addEventListener('change', e => socket.emit('setBots', e.target.checked));
 el('itemsBox').addEventListener('change', e => socket.emit('setItems', e.target.checked));
